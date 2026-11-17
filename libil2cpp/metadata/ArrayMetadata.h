@@ -31,6 +31,8 @@ namespace metadata
         static void SetupMethodOnVTableIndex(Il2CppClass* klass, VTableIndex vtableIndex, const il2cpp::os::FastAutoLock& lock);
 
         static void Clear();
+        
+        static const MethodInfo* GetGenericArrayMethod(const char* name);
 
         /* From ECMA-335, I.8.7 Assignment compatibility:
 
