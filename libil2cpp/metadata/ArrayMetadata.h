@@ -23,6 +23,8 @@ namespace metadata
         static void SetupArrayVTable(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock);
 
         static void Clear();
+        
+        static const MethodInfo* GetGenericArrayMethod(const char* name);
 
         /* From ECMA-335, I.8.7 Assignment compatibility:
 
