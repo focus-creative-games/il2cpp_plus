@@ -27,6 +27,8 @@
 #include <vector>
 #include <limits>
 
+#include "hybridclr/CommonDef.h"
+
 using namespace il2cpp::vm;
 using il2cpp::os::FastAutoLock;
 using il2cpp::utils::StringUtils;
@@ -99,6 +101,7 @@ namespace metadata
 
     typedef vector<GenericArrayMethod> GenericArrayMethods;
     static GenericArrayMethods s_GenericArrayMethods;
+    static Il2CppHashMap<const char*, const MethodInfo*, hybridclr::CStringHash, hybridclr::CStringEqualTo> s_GenericArrayMethodsMap;
 
     static size_t GetArrayGenericMethodsCount();
     static void PopulateArrayGenericMethods(Il2CppClass* klass, uint16_t offset);
@@ -206,6 +209,7 @@ namespace metadata
     {
         const size_t kNumGenericArrayMethods = 13;
         s_GenericArrayMethods.reserve(kNumGenericArrayMethods);
+        s_GenericArrayMethodsMap.resize(kNumGenericArrayMethods);
 
         void* iter = NULL;
         while (const MethodInfo* method = Class::GetMethods(il2cpp_defaults.array_class, &iter))
@@ -262,6 +266,7 @@ namespace metadata
             {
                 GenericArrayMethod genericArrayMethod = { StringUtils::StringDuplicate(name.c_str()), method, matchingInterfacesMethod };
                 s_GenericArrayMethods.push_back(genericArrayMethod);
+                s_GenericArrayMethodsMap[genericArrayMethod.name] = genericArrayMethod.method;
             }
         }
     }
@@ -272,6 +277,15 @@ namespace metadata
             CollectGenericArrayMethods();
 
         return s_GenericArrayMethods.size();
+    }
+
+    const MethodInfo* ArrayMetadata::GetGenericArrayMethod(const char* name)
+    {
+        IL2CPP_ASSERT(!s_GenericArrayMethodsMap.empty());
+        auto iter = s_GenericArrayMethodsMap.find(name);
+        if (iter != s_GenericArrayMethodsMap.end())
+            return iter->second;
+        return nullptr;
     }
 
     static MethodInfo* ConstructGenericArrayMethod(const GenericArrayMethod& genericArrayMethod, Il2CppClass* klass, Il2CppGenericContext* context)
@@ -293,9 +307,7 @@ namespace metadata
         // Ensure that the metadata token is zero (and not copied from the method definition) so any
         // metadata lookup (e.g. custom attributes) will not find anything
         inflatedMethod->klass = klass;
-        // hybridclr need original token for aot methods
-        // inflatedMethod->token = 0;
-        inflatedMethod->token = genericArrayMethod.method->token;
+        inflatedMethod->token = 0;
 
         return inflatedMethod;
     }
