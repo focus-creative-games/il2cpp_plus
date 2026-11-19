@@ -2,6 +2,7 @@
 #include <vector>
 #include <map>
 #include <limits>
+#include "il2cpp-metadata.h"
 #include "os/Mutex.h"
 #include "utils/StringUtils.h"
 #include "vm/Array.h"
@@ -217,7 +218,8 @@ namespace vm
         }
     }
 
-    Il2CppClass* Image::ClassFromName(const Il2CppImage* image, const char* namespaze, const char *name)
+    
+    Il2CppMetadataTypeHandle Public_TypeHandleFromName(const Il2CppImage* image, const char* namespaze, const char* name)
     {
         if (!image->nameToClassHashTable)
         {
@@ -239,9 +241,15 @@ namespace vm
 
         Il2CppNameToTypeHandleHashTable::const_iterator iter = image->nameToClassHashTable->find(std::make_pair(namespaze, name));
         if (iter != image->nameToClassHashTable->end())
-            return MetadataCache::GetTypeInfoFromHandle(iter->second);
+            return iter->second;
 
         return NULL;
+    }
+
+    Il2CppClass* Image::ClassFromName(const Il2CppImage* image, const char* namespaze, const char *name)
+    {
+        Il2CppMetadataTypeHandle typeHandle = Public_TypeHandleFromName(image, namespaze, name);
+        return typeHandle ? MetadataCache::GetTypeInfoFromHandle(typeHandle) : nullptr;
     }
 
     static bool IsExported(const Il2CppClass* type)

@@ -123,7 +123,7 @@ namespace gc
         return s_GarbageCollectorContext->m_FinalizerThreadObject == thread;
     }
 
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
     bool GarbageCollector::IsFinalizerInternalThread(Il2CppInternalThread *thread)
     {
         return s_GarbageCollectorContext->m_FinalizerThreadObject->GetInternalThread() == thread;
@@ -138,7 +138,7 @@ namespace gc
         return false;
     }
 
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
     bool GarbageCollector::IsFinalizerInternalThread(Il2CppInternalThread *thread)
     {
         return false;
@@ -154,7 +154,7 @@ namespace gc
 #if IL2CPP_SUPPORT_THREADS
         s_GarbageCollectorContext = new GarbageCollectorContext();
 
-        s_GarbageCollectorContext->m_FinalizerThread = new il2cpp::os::Thread;
+        s_GarbageCollectorContext->m_FinalizerThread = il2cpp::os::Thread::Allocate();
         s_GarbageCollectorContext->m_FinalizerThread->Run(&FinalizerThread, NULL);
         s_GarbageCollectorContext->m_FinalizersThreadStartedEvent.Wait();
 #endif
@@ -166,7 +166,7 @@ namespace gc
         s_GarbageCollectorContext->m_StopFinalizer = true;
         NotifyFinalizers();
         s_GarbageCollectorContext->m_FinalizerThread->Join();
-        delete s_GarbageCollectorContext->m_FinalizerThread;
+        il2cpp::os::Thread::Free(s_GarbageCollectorContext->m_FinalizerThread);
         s_GarbageCollectorContext->m_FinalizerThread = NULL;
         s_GarbageCollectorContext->m_StopFinalizer = false;
         s_GarbageCollectorContext->m_FinalizerThreadObject = NULL;

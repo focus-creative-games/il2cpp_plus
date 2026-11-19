@@ -12,6 +12,7 @@
 #include "vm/Type.h"
 #include "vm/Reflection.h"
 #include "vm/AssemblyName.h"
+#include "vm/MetadataLock.h"
 #include "utils/StringUtils.h"
 #include "vm-utils/VmStringUtils.h"
 
@@ -45,6 +46,7 @@ namespace Reflection
 
     Il2CppMonoAssemblyName* AssemblyName::GetNativeName(intptr_t assembly_ptr)
     {
+        os::FastAutoLock lock(&il2cpp::vm::g_MetadataLock);
         Il2CppAssembly *assembly = (Il2CppAssembly*)assembly_ptr;
 
         Il2CppMonoAssemblyName *aname = (Il2CppMonoAssemblyName*)il2cpp::vm::Reflection::GetMonoAssemblyName(assembly);
@@ -57,8 +59,13 @@ namespace Reflection
             aname = (Il2CppMonoAssemblyName*)IL2CPP_MALLOC_ZERO(sizeof(Il2CppMonoAssemblyName));
             il2cpp::vm::AssemblyName::FillNativeAssemblyName(assembly->aname, aname, false);
 
-            il2cpp::vm::Reflection::SetMonoAssemblyName(assembly, aname);
-            return aname;
+            Il2CppMonoAssemblyName* cached = (Il2CppMonoAssemblyName*)il2cpp::vm::Reflection::SetMonoAssemblyName(assembly, aname);
+            if (cached != aname)
+            {
+                // Another thread cached a name for this assembly first. The strings were not copied, so only the struct needs freeing.
+                IL2CPP_FREE(aname);
+            }
+            return cached;
         }
     }
 

@@ -111,10 +111,16 @@ namespace os
         }
 
         template<typename T>
+        static inline void StorePointerRelaxed(T** pointer, T* value)
+        {
+            Baselib_atomic_store_ptr_relaxed((intptr_t*)pointer, (intptr_t)value);
+        }
+
+        template<typename T>
         static inline void PublishPointer(T** pointer, T* value)
         {
             Baselib_atomic_thread_fence_release();
-            Baselib_atomic_store_ptr_relaxed((intptr_t*)pointer, (intptr_t)value);
+            StorePointerRelaxed(pointer, value);
         }
 
         static inline int32_t Increment(int32_t* value)
@@ -140,9 +146,21 @@ namespace os
             return result;
         }
 
+        static inline int64_t Increment64Relaxed(int64_t* value)
+        {
+            int64_t result = Baselib_atomic_fetch_add_64_relaxed(value, 1) + 1;
+
+            return result;
+        }
+
         static inline uint64_t Increment64(uint64_t* value)
         {
             return (uint64_t)Increment64((int64_t*)value);
+        }
+
+        static inline uint64_t Increment64Relaxed(uint64_t* value)
+        {
+            return (uint64_t)Increment64Relaxed((int64_t*)value);
         }
 
         static inline int32_t Decrement(int32_t* value)

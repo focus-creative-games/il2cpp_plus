@@ -37,6 +37,8 @@
 #include "Baselib.h"
 #include "Cpp/ReentrantLock.h"
 
+#include "hybridclr/interop/HybridClrApi.h"
+
 typedef Il2CppReaderWriterLockedHashMap<Il2CppClass*, Il2CppClass*> PointerTypeMap;
 
 typedef Il2CppHashSet<const Il2CppGenericMethod*, il2cpp::metadata::Il2CppGenericMethodHash, il2cpp::metadata::Il2CppGenericMethodCompare> Il2CppGenericMethodSet;
@@ -62,13 +64,13 @@ typedef il2cpp::vm::Il2CppMethodTableMap::const_iterator Il2CppMethodTableMapIte
 static il2cpp::vm::Il2CppMethodTableMap s_MethodTableMap;
 
 typedef il2cpp::vm::Il2CppUnresolvedSignatureMap::const_iterator Il2CppUnresolvedSignatureMapIter;
-static il2cpp::vm::Il2CppUnresolvedSignatureMap *s_pUnresolvedSignatureMap;
+static il2cpp::vm::Il2CppUnresolvedSignatureMap* s_pUnresolvedSignatureMap;
 
-typedef Il2CppHashMap<FieldInfo*, int32_t, il2cpp::utils::PointerHash<FieldInfo> > Il2CppThreadLocalStaticOffsetHashMap;
+typedef Il2CppHashMap<FieldInfo*, int32_t, il2cpp::utils::PointerHash<FieldInfo>> Il2CppThreadLocalStaticOffsetHashMap;
 typedef Il2CppThreadLocalStaticOffsetHashMap::iterator Il2CppThreadLocalStaticOffsetHashMapIter;
 static Il2CppThreadLocalStaticOffsetHashMap s_ThreadLocalStaticOffsetMap;
 
-static const Il2CppCodeRegistration * s_Il2CppCodeRegistration;
+static const Il2CppCodeRegistration* s_Il2CppCodeRegistration;
 static const Il2CppMetadataRegistration* s_MetadataCache_Il2CppMetadataRegistration;
 static const Il2CppCodeGenOptions* s_Il2CppCodeGenOptions;
 
@@ -83,7 +85,9 @@ struct InteropDataToTypeConverter
     }
 };
 
-typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppType*, Il2CppInteropData, InteropDataToTypeConverter, il2cpp::metadata::Il2CppTypeLess, il2cpp::metadata::Il2CppTypeEqualityComparer> InteropDataMap;
+typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppType*, Il2CppInteropData, InteropDataToTypeConverter, il2cpp::metadata::Il2CppTypeLess,
+                                                  il2cpp::metadata::Il2CppTypeEqualityComparer>
+    InteropDataMap;
 static InteropDataMap s_InteropData;
 
 struct WindowsRuntimeFactoryTableEntryToTypeConverter
@@ -94,10 +98,12 @@ struct WindowsRuntimeFactoryTableEntryToTypeConverter
     }
 };
 
-typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppType*, Il2CppWindowsRuntimeFactoryTableEntry, WindowsRuntimeFactoryTableEntryToTypeConverter, il2cpp::metadata::Il2CppTypeLess, il2cpp::metadata::Il2CppTypeEqualityComparer> WindowsRuntimeFactoryTable;
+typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppType*, Il2CppWindowsRuntimeFactoryTableEntry, WindowsRuntimeFactoryTableEntryToTypeConverter,
+                                                  il2cpp::metadata::Il2CppTypeLess, il2cpp::metadata::Il2CppTypeEqualityComparer>
+    WindowsRuntimeFactoryTable;
 static WindowsRuntimeFactoryTable s_WindowsRuntimeFactories;
 
-template<typename K, typename V>
+template <typename K, typename V>
 struct PairToKeyConverter
 {
     inline const K& operator()(const std::pair<K, V>& pair) const
@@ -106,10 +112,13 @@ struct PairToKeyConverter
     }
 };
 
-typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppGuid*, std::pair<const Il2CppGuid*, Il2CppClass*>, PairToKeyConverter<const Il2CppGuid*, Il2CppClass*> > GuidToClassMap;
+typedef il2cpp::utils::collections::ArrayValueMap<const Il2CppGuid*, std::pair<const Il2CppGuid*, Il2CppClass*>,
+                                                  PairToKeyConverter<const Il2CppGuid*, Il2CppClass*>>
+    GuidToClassMap;
 static GuidToClassMap s_GuidToNonImportClassMap;
 
-void il2cpp::vm::MetadataCache::Register(const Il2CppCodeRegistration* const codeRegistration, const Il2CppMetadataRegistration* const metadataRegistration, const Il2CppCodeGenOptions* const codeGenOptions)
+void il2cpp::vm::MetadataCache::Register(const Il2CppCodeRegistration* const codeRegistration, const Il2CppMetadataRegistration* const metadataRegistration,
+                                         const Il2CppCodeGenOptions* const codeGenOptions)
 {
     il2cpp::vm::GlobalMetadata::Register(codeRegistration, metadataRegistration, codeGenOptions);
 
@@ -118,19 +127,24 @@ void il2cpp::vm::MetadataCache::Register(const Il2CppCodeRegistration* const cod
     s_Il2CppCodeGenOptions = codeGenOptions;
 }
 
-Il2CppClass* il2cpp::vm::MetadataCache::GetTypeInfoFromTypeIndex(const Il2CppImage *image, TypeIndex index)
+Il2CppClass* il2cpp::vm::MetadataCache::GetTypeInfoFromTypeIndex(const Il2CppImage* image, TypeIndex index)
 {
     return il2cpp::vm::GlobalMetadata::GetTypeInfoFromTypeIndex(index);
 }
 
-const MethodInfo* il2cpp::vm::MetadataCache::GetMethodInfoFromMethodDefinitionIndex(const Il2CppImage *image, MethodIndex index)
+const MethodInfo* il2cpp::vm::MetadataCache::GetMethodInfoFromMethodDefinitionIndex(const Il2CppImage* image, MethodIndex index)
 {
     return il2cpp::vm::GlobalMetadata::GetMethodInfoFromMethodDefinitionIndex(index);
 }
 
 const MethodInfo* il2cpp::vm::MetadataCache::GetMethodInfoFromEncodedIndex(const Il2CppImage* image, EncodedMethodIndex index)
 {
-    return il2cpp::vm::GlobalMetadata::GetMethodInfoFromEncodedIndex(index);
+    // Interpreter custom attributes store a HybridCLR method definition index.
+    // AOT attributes store Unity's tagged metadata index.
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+        return GlobalMetadata::GetMethodInfoFromMethodDefinitionIndex(static_cast<MethodIndex>(index));
+
+    return GlobalMetadata::GetMethodInfoFromEncodedIndex(index);
 }
 
 const MethodInfo* il2cpp::vm::MetadataCache::GetAssemblyEntryPoint(const Il2CppImage* image)
@@ -160,7 +174,8 @@ bool il2cpp::vm::MetadataCache::Initialize()
         return false;
     }
 
-    il2cpp::metadata::GenericMetadata::RegisterGenericClasses(s_MetadataCache_Il2CppMetadataRegistration->genericClasses, s_MetadataCache_Il2CppMetadataRegistration->genericClassesCount);
+    il2cpp::metadata::GenericMetadata::RegisterGenericClasses(s_MetadataCache_Il2CppMetadataRegistration->genericClasses,
+                                                              s_MetadataCache_Il2CppMetadataRegistration->genericClassesCount);
     il2cpp::metadata::GenericMetadata::SetMaximumRuntimeGenericDepth(s_Il2CppCodeGenOptions->maximumRuntimeGenericDepth);
     il2cpp::metadata::GenericMetadata::SetGenericVirtualIterations(s_Il2CppCodeGenOptions->recursiveGenericIterations);
 
@@ -232,21 +247,18 @@ void il2cpp::vm::MetadataCache::ExecuteEagerStaticClassConstructors()
     for (int32_t i = 0; i < s_AssembliesCount; i++)
     {
         const Il2CppImage* image = s_AssembliesTable[i].image;
-        if (image->codeGenModule->staticConstructorTypeIndices != NULL)
+        uint32_t count = GlobalMetadata::GetImageStaticConstructorCount(image);
+        for (uint32_t j = 0; j < count; j++)
         {
-            TypeDefinitionIndex* indexPointer = image->codeGenModule->staticConstructorTypeIndices;
-            while (*indexPointer) // 0 terminated
-            {
-                Il2CppMetadataTypeHandle handle = GetTypeHandleFromIndex(image, *indexPointer);
-                Il2CppClass* klass = GlobalMetadata::GetTypeInfoFromHandle(handle);
-                Runtime::ClassInit(klass);
-                indexPointer++;
-            }
+            TypeDefinitionIndex typeIndex = GlobalMetadata::GetStaticConstructorTypeIndex(image, j);
+            Il2CppMetadataTypeHandle handle = GetTypeHandleFromIndex(image, typeIndex);
+            Il2CppClass* klass = GlobalMetadata::GetTypeInfoFromHandle(handle);
+            Runtime::ClassInit(klass);
         }
     }
 }
 
-typedef void(*Il2CppModuleInitializerMethodPointer)(const MethodInfo*);
+typedef void (*Il2CppModuleInitializerMethodPointer)(const MethodInfo*);
 
 void il2cpp::vm::MetadataCache::ExecuteModuleInitializers()
 {
@@ -258,6 +270,16 @@ void il2cpp::vm::MetadataCache::ExecuteModuleInitializers()
             Il2CppModuleInitializerMethodPointer moduleInitializer = (Il2CppModuleInitializerMethodPointer)image->codeGenModule->moduleInitializer;
             moduleInitializer(NULL);
         }
+    }
+}
+
+void il2cpp::vm::MetadataCache::InitAlwaysInitMetadataUsages()
+{
+    for (size_t i = 0; i < s_MetadataCache_Il2CppMetadataRegistration->alwaysInitMetadataUsagesCount; i++)
+    {
+        Il2CppClass** metadataPointer = s_MetadataCache_Il2CppMetadataRegistration->alwaysInitMetadataUsages[i];
+        GlobalMetadata::InitializeRuntimeMetadata((uintptr_t*)metadataPointer, false);
+        Class::Init(*metadataPointer);
     }
 }
 
@@ -275,7 +297,7 @@ void il2cpp::vm::MetadataCache::InitializeGuidToClassTable()
 {
     Il2CppInteropData* interopData = s_Il2CppCodeRegistration->interopData;
     uint32_t interopDataCount = s_Il2CppCodeRegistration->interopDataCount;
-    std::vector<std::pair<const Il2CppGuid*, Il2CppClass*> > guidToNonImportClassMap;
+    std::vector<std::pair<const Il2CppGuid*, Il2CppClass*>> guidToNonImportClassMap;
     guidToNonImportClassMap.reserve(interopDataCount);
 
     for (uint32_t i = 0; i < interopDataCount; i++)
@@ -335,6 +357,15 @@ void il2cpp::vm::MetadataCache::ReleaseMetadataLocks()
     g_MetadataLock.Release();
 }
 
+void il2cpp::vm::MetadataCache::WalkAllMethods(MethodWalkCallback callback, void* context)
+{
+    // Definition methods are walked under g_MetadataLock; generic instantiations under the generic
+    // method map's own lock. Each walker acquires and releases its own lock, so the two metadata
+    // locks are never held at the same time (no lock-order inversion).
+    GlobalMetadata::WalkInitializedMethods(callback, context);
+    metadata::GenericMethod::WalkAllGenericMethods(callback, context);
+}
+
 void il2cpp::vm::MetadataCache::Clear()
 {
     ClearGenericMethodTable();
@@ -376,16 +407,18 @@ void il2cpp::vm::MetadataCache::InitializeUnresolvedSignatureTable()
     il2cpp::vm::GlobalMetadata::InitializeUnresolvedSignatureTable(*s_pUnresolvedSignatureMap);
 }
 
-Il2CppClass* il2cpp::vm::MetadataCache::GetGenericInstanceType(Il2CppClass* genericTypeDefinition, const Il2CppType** genericArgumentTypes, uint32_t genericArgumentCount)
+Il2CppClass* il2cpp::vm::MetadataCache::GetGenericInstanceType(Il2CppClass* genericTypeDefinition, const Il2CppType** genericArgumentTypes,
+                                                               uint32_t genericArgumentCount)
 {
     const Il2CppGenericInst* inst = il2cpp::vm::MetadataCache::GetGenericInst(genericArgumentTypes, genericArgumentCount);
     Il2CppGenericClass* genericClass = il2cpp::metadata::GenericMetadata::GetGenericClass(genericTypeDefinition, inst);
     return il2cpp::vm::GenericClass::GetClass(genericClass);
 }
 
-const MethodInfo* il2cpp::vm::MetadataCache::GetGenericInstanceMethod(const MethodInfo* genericMethodDefinition, const Il2CppType** genericArgumentTypes, uint32_t genericArgumentCount)
+const MethodInfo* il2cpp::vm::MetadataCache::GetGenericInstanceMethod(const MethodInfo* genericMethodDefinition, const Il2CppType** genericArgumentTypes,
+                                                                      uint32_t genericArgumentCount)
 {
-    Il2CppGenericContext context = { NULL, GetGenericInst(genericArgumentTypes, genericArgumentCount) };
+    Il2CppGenericContext context = {NULL, GetGenericInst(genericArgumentTypes, genericArgumentCount)};
     return il2cpp::vm::GlobalMetadata::GetGenericInstanceMethod(genericMethodDefinition, &context);
 }
 
@@ -488,7 +521,7 @@ const Il2CppGenericInst* il2cpp::vm::MetadataCache::GetGenericInst(const Il2CppT
         return foundInst;
 
     Il2CppGenericInst* newInst = NULL;
-    newInst  = (Il2CppGenericInst*)MetadataMalloc(sizeof(Il2CppGenericInst));
+    newInst = (Il2CppGenericInst*)MetadataMalloc(sizeof(Il2CppGenericInst));
     newInst->type_argc = typeCount;
     newInst->type_argv = (const Il2CppType**)MetadataMalloc(newInst->type_argc * sizeof(Il2CppType*));
 
@@ -613,44 +646,44 @@ static const Il2CppGenericInst* GetSharedInst(const Il2CppGenericInst* inst)
                     const Il2CppType* underlyingType = il2cpp::vm::Type::GetUnderlyingType(type);
                     switch (underlyingType->type)
                     {
-                        case IL2CPP_TYPE_I1:
-                            type = &il2cpp_defaults.sbyte_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_I2:
-                            type = &il2cpp_defaults.int16_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_I4:
-                            type = &il2cpp_defaults.int32_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_I8:
-                            type = &il2cpp_defaults.int64_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_U1:
-                            type = &il2cpp_defaults.byte_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_U2:
-                        case IL2CPP_TYPE_CHAR:
-                            type = &il2cpp_defaults.uint16_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_U4:
-                            type = &il2cpp_defaults.uint32_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_U8:
-                            type = &il2cpp_defaults.uint64_shared_enum->byval_arg;
-                            break;
-                        case IL2CPP_TYPE_I:
-                        case IL2CPP_TYPE_U:
-                            break;
-                        default:
-                            IL2CPP_ASSERT(0 && "Invalid enum underlying type");
-                            break;
+                    case IL2CPP_TYPE_I1:
+                        type = &il2cpp_defaults.sbyte_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_I2:
+                        type = &il2cpp_defaults.int16_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_I4:
+                        type = &il2cpp_defaults.int32_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_I8:
+                        type = &il2cpp_defaults.int64_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_U1:
+                        type = &il2cpp_defaults.byte_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_U2:
+                    case IL2CPP_TYPE_CHAR:
+                        type = &il2cpp_defaults.uint16_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_U4:
+                        type = &il2cpp_defaults.uint32_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_U8:
+                        type = &il2cpp_defaults.uint64_shared_enum->byval_arg;
+                        break;
+                    case IL2CPP_TYPE_I:
+                    case IL2CPP_TYPE_U:
+                        break;
+                    default:
+                        IL2CPP_ASSERT(0 && "Invalid enum underlying type");
+                        break;
                     }
                 }
             }
 
             if (il2cpp::vm::Type::IsGenericInstance(type))
             {
-                const Il2CppGenericInst* sharedInst = GetSharedInst(type->data.generic_class->context.class_inst);
+                const Il2CppGenericInst* sharedInst = GetSharedInst(il2cpp::vm::GenericClass::GetInstance(type->data.generic_class));
                 Il2CppGenericClass* gklass = il2cpp::metadata::GenericMetadata::GetGenericClass(type->data.generic_class->type, sharedInst);
                 Il2CppClass* klass = il2cpp::vm::GenericClass::GetClass(gklass);
                 type = &klass->byval_arg;
@@ -664,37 +697,38 @@ static const Il2CppGenericInst* GetSharedInst(const Il2CppGenericInst* inst)
     return sharedInst;
 }
 
-static il2cpp::vm::Il2CppGenericMethodPointers MakeGenericMethodPointers(const Il2CppGenericMethodIndices* methodIndicies, bool isFullyShared)
+static il2cpp::vm::Il2CppGenericMethodPointers MakeGenericMethodPointers(const Il2CppGenericMethodIndices& methodIndicies, bool isFullyShared)
 {
-    IL2CPP_ASSERT(methodIndicies->methodIndex >= 0 && (methodIndicies->invokerIndex >= 0 || methodIndicies->invokerIndex == kMethodIndexInvalid));
-    if (static_cast<uint32_t>(methodIndicies->methodIndex) < s_Il2CppCodeRegistration->genericMethodPointersCount && static_cast<uint32_t>(methodIndicies->invokerIndex) < s_Il2CppCodeRegistration->invokerPointersCount)
+    IL2CPP_ASSERT(methodIndicies.methodIndex >= 0 && (methodIndicies.invokerIndex >= 0 || methodIndicies.invokerIndex == kMethodIndexInvalid));
+    if (static_cast<uint32_t>(methodIndicies.methodIndex) < s_Il2CppCodeRegistration->genericMethodPointersCount && static_cast<uint32_t>(methodIndicies.invokerIndex) < s_Il2CppCodeRegistration->invokerPointersCount)
     {
         Il2CppMethodPointer virtualMethod;
         Il2CppMethodPointer method;
-        method = s_Il2CppCodeRegistration->genericMethodPointers[methodIndicies->methodIndex];
-        if (methodIndicies->adjustorThunkIndex != -1)
+        method = s_Il2CppCodeRegistration->genericMethodPointers[methodIndicies.methodIndex];
+        if (methodIndicies.adjustorThunkIndex != -1)
         {
-            virtualMethod = s_Il2CppCodeRegistration->genericAdjustorThunks[methodIndicies->adjustorThunkIndex];
+            virtualMethod = s_Il2CppCodeRegistration->genericAdjustorThunks[methodIndicies.adjustorThunkIndex];
         }
         else
         {
-            virtualMethod = method;
+            virtualMethod = NULL;
         }
 
         InvokerMethod invokerMethod;
-        if (methodIndicies->invokerIndex == kMethodIndexInvalid)
+        if (methodIndicies.invokerIndex == kMethodIndexInvalid)
             invokerMethod = il2cpp::vm::Runtime::GetMissingMethodInvoker();
         else
-            invokerMethod = s_Il2CppCodeRegistration->invokerPointers[methodIndicies->invokerIndex];
+            invokerMethod = s_Il2CppCodeRegistration->invokerPointers[methodIndicies.invokerIndex];
 
-        return { method, virtualMethod, invokerMethod, isFullyShared };
+        return {method, virtualMethod, invokerMethod, isFullyShared};
     }
-    return { NULL, NULL, NULL, false };
+    return {NULL, NULL, NULL, false};
 }
 
-il2cpp::vm::Il2CppGenericMethodPointers il2cpp::vm::MetadataCache::GetGenericMethodPointers(const MethodInfo* methodDefinition, const Il2CppGenericContext* context)
+il2cpp::vm::Il2CppGenericMethodPointers il2cpp::vm::MetadataCache::GetGenericMethodPointers(const MethodInfo* methodDefinition,
+                                                                                            const Il2CppGenericContext* context)
 {
-    Il2CppGenericMethod method = { 0 };
+    Il2CppGenericMethod method = {0};
     method.methodDefinition = methodDefinition;
     method.context.class_inst = context->class_inst;
     method.context.method_inst = context->method_inst;
@@ -721,7 +755,7 @@ il2cpp::vm::Il2CppGenericMethodPointers il2cpp::vm::MetadataCache::GetGenericMet
     if (iter != s_MethodTableMap.end())
         return MakeGenericMethodPointers(iter->second, true);
 
-    return { NULL, NULL, NULL };
+    return {NULL, NULL, NULL};
 }
 
 const Il2CppType* il2cpp::vm::MetadataCache::GetIl2CppTypeFromIndex(const Il2CppImage* image, TypeIndex index)
@@ -739,9 +773,14 @@ Il2CppGenericMethod il2cpp::vm::MetadataCache::GetGenericMethodFromRgctxDefiniti
     return il2cpp::vm::GlobalMetadata::BuildGenericMethodFromRgctxDefinition(rgctxDef);
 }
 
-std::pair<const Il2CppType*, const MethodInfo*> il2cpp::vm::MetadataCache::GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef)
+std::pair<const Il2CppType*, const MethodInfo*> il2cpp::vm::MetadataCache::GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxMethodDef)
 {
-    return il2cpp::vm::GlobalMetadata::GetConstrainedCallFromRgctxDefinition(rgctxDef);
+    return il2cpp::vm::GlobalMetadata::GetConstrainedCallFromRgctxDefinition(rgctxTypeDef, rgctxMethodDef);
+}
+
+std::pair<const Il2CppType*, FieldIndex> il2cpp::vm::MetadataCache::GetFieldInfoFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxFieldDef)
+{
+    return il2cpp::vm::GlobalMetadata::GetFieldInfoFromRgctxDefinition(rgctxTypeDef, rgctxFieldDef);
 }
 
 const MethodInfo* il2cpp::vm::MetadataCache::GetMethodInfoFromVTableSlot(const Il2CppClass* klass, int32_t vTableSlot)
@@ -756,6 +795,10 @@ static int CompareIl2CppTokenAdjustorThunkPair(const void* pkey, const void* pel
 
 Il2CppMethodPointer il2cpp::vm::MetadataCache::GetAdjustorThunk(const Il2CppImage* image, uint32_t token)
 {
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+    {
+        return hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(image, token, true);
+    }
     if (image->codeGenModule->adjustorThunkCount == 0)
         return NULL;
 
@@ -763,8 +806,9 @@ Il2CppMethodPointer il2cpp::vm::MetadataCache::GetAdjustorThunk(const Il2CppImag
     memset(&key, 0, sizeof(Il2CppTokenAdjustorThunkPair));
     key.token = token;
 
-    const Il2CppTokenAdjustorThunkPair* result = (const Il2CppTokenAdjustorThunkPair*)bsearch(&key, image->codeGenModule->adjustorThunks,
-        image->codeGenModule->adjustorThunkCount, sizeof(Il2CppTokenAdjustorThunkPair), CompareIl2CppTokenAdjustorThunkPair);
+    const Il2CppTokenAdjustorThunkPair* result =
+        (const Il2CppTokenAdjustorThunkPair*)bsearch(&key, image->codeGenModule->adjustorThunks, image->codeGenModule->adjustorThunkCount,
+                                                     sizeof(Il2CppTokenAdjustorThunkPair), CompareIl2CppTokenAdjustorThunkPair);
 
     if (result == NULL)
         return NULL;
@@ -775,9 +819,13 @@ Il2CppMethodPointer il2cpp::vm::MetadataCache::GetAdjustorThunk(const Il2CppImag
 Il2CppMethodPointer il2cpp::vm::MetadataCache::GetMethodPointer(const Il2CppImage* image, uint32_t token)
 {
     uint32_t rid = GetTokenRowId(token);
-    uint32_t table =  GetTokenType(token);
+    uint32_t table = GetTokenType(token);
     if (rid == 0)
         return NULL;
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+    {
+        return hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(image, token, false);
+    }
 
     IL2CPP_ASSERT(rid <= image->codeGenModule->methodPointerCount);
 
@@ -787,13 +835,16 @@ Il2CppMethodPointer il2cpp::vm::MetadataCache::GetMethodPointer(const Il2CppImag
 InvokerMethod il2cpp::vm::MetadataCache::GetMethodInvoker(const Il2CppImage* image, uint32_t token)
 {
     uint32_t rid = GetTokenRowId(token);
-    uint32_t table = GetTokenType(token);
     if (rid == 0)
         return Runtime::GetMissingMethodInvoker();
 
-    int32_t index = image->codeGenModule->invokerIndices[rid - 1];
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+    {
+        return hybridclr::interop::HybridClrApi::GetInterpreterMethodInvoker(image, token);
+    }
 
-    if (index == (uint32_t)kMethodIndexInvalid)
+    int32_t index = GlobalMetadata::GetInvokerTableIndexForMethod(image, rid);
+    if (index == kMethodIndexInvalid)
         return Runtime::GetMissingMethodInvoker();
 
     IL2CPP_ASSERT(index >= 0 && static_cast<uint32_t>(index) < s_Il2CppCodeRegistration->invokerPointersCount);
@@ -825,7 +876,8 @@ static bool GenericInstancesMatch(const MethodInfo* method, const MethodInfo* ma
 
     if (method->genericMethod->context.method_inst != NULL && matchingMethod->genericMethod->context.method_inst != NULL)
     {
-        if (!il2cpp::metadata::Il2CppGenericInstCompare::AreEqual(method->genericMethod->context.method_inst, matchingMethod->genericMethod->context.method_inst))
+        if (!il2cpp::metadata::Il2CppGenericInstCompare::AreEqual(method->genericMethod->context.method_inst,
+                                                                  matchingMethod->genericMethod->context.method_inst))
             return false;
     }
 
@@ -834,6 +886,11 @@ static bool GenericInstancesMatch(const MethodInfo* method, const MethodInfo* ma
 
 Il2CppMethodPointer il2cpp::vm::MetadataCache::GetReversePInvokeWrapper(const Il2CppImage* image, const MethodInfo* method)
 {
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+    {
+        return hybridclr::interop::HybridClrApi::GetReversePInvokeWrapper(image, method);
+    }
+
     if (image->codeGenModule->reversePInvokeWrapperCount == 0)
         return NULL;
 
@@ -863,7 +920,8 @@ Il2CppMethodPointer il2cpp::vm::MetadataCache::GetReversePInvokeWrapper(const Il
         {
             // We found one generic method - let's make sure the class and method generic instances match. This reverse p/invoke
             // wrapper might be for a different inflated generic instance.
-            const MethodInfo* possibleMatch = il2cpp::metadata::GenericMethod::GetMethod(il2cpp::vm::GlobalMetadata::BuildGenericMethodFromTokenMethodTuple(matchingRange.first));
+            const MethodInfo* possibleMatch =
+                il2cpp::metadata::GenericMethod::GetMethod(il2cpp::vm::GlobalMetadata::BuildGenericMethodFromTokenMethodTuple(matchingRange.first));
             if (possibleMatch->genericMethod != NULL && GenericInstancesMatch(method, possibleMatch))
                 index = matchingRange.first->index;
         }
@@ -932,9 +990,9 @@ const Il2CppType* il2cpp::vm::MetadataCache::GetReducedType(const Il2CppType* ty
             const Il2CppGenericInst* sharedInst;
             Il2CppClass* genericTypeDefinition = il2cpp::vm::GenericClass::GetTypeDefinition(type->data.generic_class);
             if (il2cpp::vm::Type::HasVariableRuntimeSizeWhenFullyShared(il2cpp::vm::Class::GetType(genericTypeDefinition)))
-                sharedInst = GetSharedInst(type->data.generic_class->context.class_inst);
+                sharedInst = GetSharedInst(il2cpp::vm::GenericClass::GetInstance(type->data.generic_class));
             else
-                sharedInst = GetFullySharedInst(genericTypeDefinition->genericContainerHandle, type->data.generic_class->context.class_inst);
+                sharedInst = GetFullySharedInst(genericTypeDefinition->genericContainerHandle, il2cpp::vm::GenericClass::GetInstance(type->data.generic_class));
 
             Il2CppGenericClass* gklass = il2cpp::metadata::GenericMetadata::GetGenericClass(type->data.generic_class->type, sharedInst);
             Il2CppClass* klass = il2cpp::vm::GenericClass::GetClass(gklass);
@@ -1008,17 +1066,17 @@ const Il2CppAssembly* il2cpp::vm::MetadataCache::GetAssemblyFromIndex(AssemblyIn
 
 const Il2CppAssembly* il2cpp::vm::MetadataCache::GetAssemblyByName(const char* nameToFind)
 {
-    for (int i = 0; i < s_AssembliesCount; i++)
-    {
-        const Il2CppAssembly* assembly = s_AssembliesTable + i;
+    // for (int i = 0; i < s_AssembliesCount; i++)
+    // {
+    //     const Il2CppAssembly* assembly = s_AssembliesTable + i;
 
-        const char* assemblyName = assembly->aname.name;
+    //     const char* assemblyName = assembly->aname.name;
 
-        if (strcmp(assemblyName, nameToFind) == 0)
-            return assembly;
-    }
+    //     if (strcmp(assemblyName, nameToFind) == 0)
+    //         return assembly;
+    // }
 
-    return NULL;
+    return il2cpp::vm::Assembly::GetLoadedAssembly(nameToFind);
 }
 
 Il2CppImage* il2cpp::vm::MetadataCache::GetImageFromIndex(ImageIndex index)
@@ -1056,7 +1114,8 @@ Il2CppClass* il2cpp::vm::MetadataCache::GetTypeInfoFromHandle_OnlyCached(Il2CppM
     return il2cpp::vm::GlobalMetadata::GetTypeInfoFromHandle_OnlyCached(handle);
 }
 
-Il2CppMetadataGenericContainerHandle il2cpp::vm::MetadataCache::GetGenericContainerFromGenericClass(const Il2CppImage* image, const Il2CppGenericClass* genericClass)
+Il2CppMetadataGenericContainerHandle il2cpp::vm::MetadataCache::GetGenericContainerFromGenericClass(const Il2CppImage* image,
+                                                                                                    const Il2CppGenericClass* genericClass)
 {
     return il2cpp::vm::GlobalMetadata::GetGenericContainerFromGenericClass(genericClass);
 }
@@ -1086,12 +1145,14 @@ const MethodInfo* il2cpp::vm::MetadataCache::GetParameterDeclaringMethod(Il2CppM
     return il2cpp::vm::GlobalMetadata::GetParameterDeclaringMethod(handle);
 }
 
-Il2CppMetadataGenericParameterHandle il2cpp::vm::MetadataCache::GetGenericParameterFromIndex(Il2CppMetadataGenericContainerHandle handle, GenericContainerParameterIndex index)
+Il2CppMetadataGenericParameterHandle il2cpp::vm::MetadataCache::GetGenericParameterFromIndex(Il2CppMetadataGenericContainerHandle handle,
+                                                                                             GenericContainerParameterIndex index)
 {
     return il2cpp::vm::GlobalMetadata::GetGenericParameterFromIndex(handle, index);
 }
 
-const Il2CppType* il2cpp::vm::MetadataCache::GetGenericParameterConstraintFromIndex(Il2CppMetadataGenericParameterHandle handle, GenericParameterConstraintIndex index)
+const Il2CppType* il2cpp::vm::MetadataCache::GetGenericParameterConstraintFromIndex(Il2CppMetadataGenericParameterHandle handle,
+                                                                                    GenericParameterConstraintIndex index)
 {
     return il2cpp::vm::GlobalMetadata::GetGenericParameterConstraintFromIndex(handle, index);
 }
@@ -1111,30 +1172,9 @@ Il2CppInterfaceOffsetInfo il2cpp::vm::MetadataCache::GetInterfaceOffsetInfo(cons
     return il2cpp::vm::GlobalMetadata::GetInterfaceOffsetInfo(klass, index);
 }
 
-static int CompareIl2CppTokenRangePair(const void* pkey, const void* pelem)
-{
-    return (int)(((Il2CppTokenRangePair*)pkey)->token - ((Il2CppTokenRangePair*)pelem)->token);
-}
-
 il2cpp::vm::RGCTXCollection il2cpp::vm::MetadataCache::GetRGCTXs(const Il2CppImage* image, uint32_t token)
 {
-    RGCTXCollection collection = { 0, NULL };
-    if (image->codeGenModule->rgctxRangesCount == 0)
-        return collection;
-
-    Il2CppTokenRangePair key;
-    memset(&key, 0, sizeof(Il2CppTokenRangePair));
-    key.token = token;
-
-    const Il2CppTokenRangePair* res = (const Il2CppTokenRangePair*)bsearch(&key, image->codeGenModule->rgctxRanges, image->codeGenModule->rgctxRangesCount, sizeof(Il2CppTokenRangePair), CompareIl2CppTokenRangePair);
-
-    if (res == NULL)
-        return collection;
-
-    collection.count = res->range.length;
-    collection.items = image->codeGenModule->rgctxs + res->range.start;
-
-    return collection;
+    return GlobalMetadata::GetRGCTXItems(image, token);
 }
 
 const uint8_t* il2cpp::vm::MetadataCache::GetFieldDefaultValue(const FieldInfo* field, const Il2CppType** type)
@@ -1155,6 +1195,11 @@ int il2cpp::vm::MetadataCache::GetFieldMarshaledSizeForField(const FieldInfo* fi
 int32_t il2cpp::vm::MetadataCache::GetInlineArrayLengthForType(const Il2CppType* type)
 {
     return il2cpp::vm::GlobalMetadata::GetInlineArrayLengthForType(type);
+}
+
+int32_t il2cpp::vm::MetadataCache::GetExplicitSizeForType(const Il2CppType* type)
+{
+    return il2cpp::vm::GlobalMetadata::GetExplicitSizeForType(type);
 }
 
 int32_t il2cpp::vm::MetadataCache::GetFieldOffsetFromIndexLocked(const Il2CppClass* klass, int32_t fieldIndexInType, FieldInfo* field, const il2cpp::os::FastAutoLock& lock)
@@ -1188,12 +1233,12 @@ Il2CppMetadataCustomAttributeHandle il2cpp::vm::MetadataCache::GetCustomAttribut
     return il2cpp::vm::GlobalMetadata::GetCustomAttributeTypeToken(image, token);
 }
 
-il2cpp::metadata::CustomAttributeDataReader  il2cpp::vm::MetadataCache::GetCustomAttributeDataReader(const Il2CppImage* image, uint32_t token)
+il2cpp::metadata::CustomAttributeDataReader il2cpp::vm::MetadataCache::GetCustomAttributeDataReader(const Il2CppImage* image, uint32_t token)
 {
     return il2cpp::vm::GlobalMetadata::GetCustomAttributeDataReader(image, token);
 }
 
-il2cpp::metadata::CustomAttributeDataReader  il2cpp::vm::MetadataCache::GetCustomAttributeDataReader(Il2CppMetadataCustomAttributeHandle handle)
+il2cpp::metadata::CustomAttributeDataReader il2cpp::vm::MetadataCache::GetCustomAttributeDataReader(Il2CppMetadataCustomAttributeHandle handle)
 {
     return il2cpp::vm::GlobalMetadata::GetCustomAttributeDataReader(handle);
 }
@@ -1265,12 +1310,9 @@ std::pair<const char*, const char*> il2cpp::vm::MetadataCache::GetTypeNamespaceA
     return il2cpp::vm::GlobalMetadata::GetTypeNamespaceAndName(handle);
 }
 
-Il2CppMetadataTypeHandle il2cpp::vm::MetadataCache::GetNestedTypes(Il2CppClass *klass, void* *iter)
+Il2CppMetadataTypeHandle il2cpp::vm::MetadataCache::GetNestedTypes(Il2CppClass* klass, void** iter)
 {
-    return GetNestedTypes(
-        klass->typeMetadataHandle,
-        iter
-    );
+    return GetNestedTypes(klass->typeMetadataHandle, iter);
 }
 
 Il2CppMetadataTypeHandle il2cpp::vm::MetadataCache::GetNestedTypes(Il2CppMetadataTypeHandle handle, void** iter)
@@ -1330,12 +1372,18 @@ uint32_t il2cpp::vm::MetadataCache::GetReturnParameterToken(Il2CppMetadataMethod
     return il2cpp::vm::GlobalMetadata::GetReturnParameterToken(handle);
 }
 
+uint32_t il2cpp::vm::MetadataCache::GetParameterToken(const Il2CppClass* klass, Il2CppMetadataMethodDefinitionHandle handle, MethodParameterIndex paramIndex)
+{
+    return il2cpp::vm::GlobalMetadata::GetParameterToken(klass, handle, paramIndex);
+}
+
 uint16_t il2cpp::vm::MetadataCache::GetGenericContainerCount(Il2CppMetadataGenericContainerHandle handle)
 {
     return il2cpp::vm::GlobalMetadata::GetGenericContainerCount(handle);
 }
 
-void il2cpp::vm::MetadataCache::MakeGenericArgType(Il2CppMetadataGenericContainerHandle containerHandle, Il2CppMetadataGenericParameterHandle paramHandle, Il2CppType* arg)
+void il2cpp::vm::MetadataCache::MakeGenericArgType(Il2CppMetadataGenericContainerHandle containerHandle, Il2CppMetadataGenericParameterHandle paramHandle,
+                                                   Il2CppType* arg)
 {
     return il2cpp::vm::GlobalMetadata::MakeGenericArgType(containerHandle, paramHandle, arg);
 }

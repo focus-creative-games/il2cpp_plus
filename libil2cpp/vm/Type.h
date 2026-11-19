@@ -193,6 +193,7 @@ namespace vm
         bool ParseByRefModifiersOptional();
 
         static bool ParseVersion(const std::string& version, uint16_t& major, uint16_t& minor, uint16_t& build, uint16_t& revision);
+        static void AppendAfterDroppingEscapeSymbol(std::string& s, std::string::const_iterator begin, std::string::const_iterator end);
 
         TypeNameParseInfo &_info;
 
@@ -251,7 +252,8 @@ namespace vm
 
         static void ConstructDelegate(Il2CppDelegate* delegate, Il2CppObject* target, const MethodInfo* method);
         static void ConstructClosedDelegate(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr, const MethodInfo* method);
-        static void SetClosedDelegateInvokeMethod(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr);
+        static void SetClosedDelegateInvokeMethod(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr, InvokerMethod invoker);
+        static Il2CppObject* GetDelegateTarget(Il2CppDelegate* delegate);
     };
 } /* namespace vm */
 } /* namespace il2cpp */

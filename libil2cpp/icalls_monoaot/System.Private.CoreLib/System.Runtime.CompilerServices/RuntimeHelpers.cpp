@@ -11,7 +11,6 @@
 #include "vm/Object.h"
 #include "vm/Runtime.h"
 #include "vm/Type.h"
-#include "utils/HashUtils.h"
 #include <memory>
 
 namespace il2cpp
@@ -37,12 +36,17 @@ namespace CompilerServices
 
     int32_t RuntimeHelpers::InternalGetHashCode(Il2CppObject* o)
     {
-        return (int32_t)utils::HashUtils::AlignedPointerHash(o);
+        // Unreachable from managed code now that ObjectHeader::TryGetHashCode is intrinsified and always
+        // succeeds, but keep it agreeing with that intrinsic so there is one identity hash in il2cpp.
+        return il2cpp::vm::Object::GetHash(o);
     }
 
-    int32_t RuntimeHelpers::InternalTryGetHashCode(Il2CppObject* o)
+    int32_t RuntimeHelpers::SizeOf(Il2CppQCallTypeHandle handle)
     {
-        return (int32_t)utils::HashUtils::AlignedPointerHash(o);
+        const Il2CppType* type = static_cast<const Il2CppType*>(handle);
+        if (vm::Type::IsValueType(type))
+            return il2cpp::vm::Class::GetValueSize(il2cpp::vm::Class::FromIl2CppType(type), NULL);
+        return sizeof(void*);
     }
 
     void* RuntimeHelpers::GetSpanDataFrom(FieldInfo* fldHandle, Il2CppType* targetTypeHandle, int32_t* count)
@@ -75,6 +79,13 @@ namespace CompilerServices
         return vm::Object::New(klass);
     }
 
+    Il2CppObject* RuntimeHelpers::InternalBox(Il2CppQCallTypeHandle type, uint8_t* target)
+    {
+        Il2CppClass* klass = vm::Class::FromIl2CppType(type);
+        IL2CPP_ASSERT(vm::Class::IsValuetype(klass));
+        return il2cpp::vm::Object::Box(klass, target);
+    }
+
     void RuntimeHelpers::InitializeArray(Il2CppArray* array, intptr_t fldHandle)
     {
         FieldInfo* field_handle = (FieldInfo*)fldHandle;
@@ -101,13 +112,11 @@ namespace CompilerServices
         size_t fieldDataSize;
         field_data = vm::Field::GetData(field_handle, &fieldDataSize);
 
-        IL2CPP_NOT_IMPLEMENTED_ICALL_NO_ASSERT(RuntimeHelpers::InitializeArray, "Check type size");
-        //int align;
-        //if (size > mono_type_size (field_handle->type, &align)) {
-        //  MonoException *exc = mono_get_exception_argument("field_handle",
-        //      "Field not large enough to fill array");
-        //  mono_raise_exception (exc);
-        //}
+        if (size > fieldDataSize)
+        {
+            Il2CppException *exc = vm::Exception::GetArgumentException("field_handle", "Field not large enough to fill array");
+            vm::Exception::Raise(exc);
+        }
 
         IL2CPP_NOT_IMPLEMENTED_ICALL_NO_ASSERT(RuntimeHelpers::InitializeArray, "Ignoring Endianess");
         memcpy(il2cpp_array_addr(array, char, 0), field_data, size);
@@ -115,8 +124,7 @@ namespace CompilerServices
 
     void RuntimeHelpers::PrepareMethod(intptr_t method, intptr_t* instantiations, int32_t ninst)
     {
-        IL2CPP_NOT_IMPLEMENTED_ICALL(RuntimeHelpers::PrepareMethod);
-        IL2CPP_UNREACHABLE;
+        // no-op, this method does JITing, nothing to do in AOT
     }
 
     void RuntimeHelpers::RunClassConstructor(intptr_t typeIntPtr)

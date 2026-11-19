@@ -27,6 +27,8 @@
 #include "il2cpp-tabledefs.h"
 #include "vm/Array.h"
 
+#include "hybridclr/interop/HybridClrApi.h"
+
 static char* copy_name(const char* name)
 {
     const size_t len = strlen(name);
@@ -121,29 +123,60 @@ namespace vm
 
         if (last_dot == _end)
         {
-            _info._name.assign(begin, _p);
+            // _info._name.assign(begin, _p);
+            AppendAfterDroppingEscapeSymbol(_info._name, begin, _p);
         }
         else
         {
-            _info._namespace.assign(begin, last_dot);
-            _info._name.assign(last_dot + 1, _p);
+            // _info._namespace.assign(begin, last_dot);
+            // _info._name.assign(last_dot + 1, _p);
+            AppendAfterDroppingEscapeSymbol(_info._namespace, begin, last_dot);
+            AppendAfterDroppingEscapeSymbol(_info._name, last_dot + 1, _p);
         }
 
         return true;
     }
+    
+    void TypeNameParser::AppendAfterDroppingEscapeSymbol(std::string& s, std::string::const_iterator begin, std::string::const_iterator end)
+    {
+        for (std::string::const_iterator it = begin; it != end; ++it)
+        {
+            auto ch = *it;
+            if (ch != '\\')
+            {
+                s.push_back(ch);
+            }
+            else
+            {
+                ++it;
+                s.push_back(*it);
+            }
+        }
+    }
 
     bool TypeNameParser::ParseNestedTypeOptional()
     {
+        std::string nestedTypeName;
         while (CurrentIs('+'))
         {
             if (!Next())
                 return false; // Invalid format
 
-            std::string::const_iterator begin = _p;
+            std::string::const_iterator begin;
 
-            ConsumeIdentifier();
+            while (true)
+            {
+                begin = _p;
+                ConsumeIdentifier();
+                if (!CurrentIs('.'))
+                    break;
+                if (!Next())
+                    break;
+            }
 
-            _info._nested.push_back(std::string(begin, _p));
+            nestedTypeName.clear();
+            AppendAfterDroppingEscapeSymbol(nestedTypeName, begin, _p);
+            _info._nested.push_back(nestedTypeName);
         }
 
         return true;
@@ -674,7 +707,7 @@ namespace vm
                 if (IsGenericInstance(type))
                 {
                     Il2CppGenericClass *gclass = type->data.generic_class;
-                    const Il2CppGenericInst *inst = gclass->context.class_inst;
+                    const Il2CppGenericInst *inst = GenericClass::GetInstance(gclass);
                     Il2CppTypeNameFormat nested_format;
 
                     nested_format = format == IL2CPP_TYPE_NAME_FORMAT_FULL_NAME ? IL2CPP_TYPE_NAME_FORMAT_ASSEMBLY_QUALIFIED : format;
@@ -907,7 +940,7 @@ namespace vm
                 if (klass->generic_class)
                 {
                     Il2CppGenericClass *gclass = klass->generic_class;
-                    const Il2CppGenericInst *inst = gclass->context.class_inst;
+                    const Il2CppGenericInst *inst = GenericClass::GetInstance(gclass);
                     Il2CppTypeNameFormat nested_format;
 
                     nested_format = format == IL2CPP_TYPE_NAME_FORMAT_FULL_NAME ? IL2CPP_TYPE_NAME_FORMAT_ASSEMBLY_QUALIFIED : format;
@@ -1067,7 +1100,7 @@ namespace vm
         }
         else if (klass->generic_class)
         {
-            const Il2CppGenericInst *inst = klass->generic_class->context.class_inst;
+            const Il2CppGenericInst* inst = il2cpp::vm::GenericClass::GetInstance(klass->generic_class);
             res = Array::New(arrType, inst->type_argc);
             for (uint32_t i = 0; i < inst->type_argc; ++i)
                 il2cpp_array_setref(res, i, Reflection::GetTypeObject(inst->type_argv[i]));
@@ -1123,16 +1156,17 @@ namespace vm
         if (type->byref)
             return false;
 
-        if (type->type == IL2CPP_TYPE_VALUETYPE && !MetadataCache::GetTypeInfoFromType(type)->enumtype)
-            return true;
-
         if (type->type == IL2CPP_TYPE_TYPEDBYREF)
             return true;
 
-        if (IsGenericInstance(type) &&
-            GenericClass::IsValueType(type->data.generic_class) &&
-            !GenericClass::IsEnum(type->data.generic_class))
-            return true;
+        if (type->type == IL2CPP_TYPE_VALUETYPE)
+            return !IsEnum(type);
+
+        if (type->type == IL2CPP_TYPE_GENERICINST)
+        {
+            const Il2CppType* genericType = type->data.generic_class->type;
+            return genericType->type == IL2CPP_TYPE_VALUETYPE && !IsEnum(genericType);
+        }
 
         return false;
     }
@@ -1177,11 +1211,16 @@ namespace vm
 
     bool Type::IsEnum(const Il2CppType *type)
     {
-        if (type->type != IL2CPP_TYPE_VALUETYPE)
-            return false;
-
-        Il2CppClass* klass = GetClass(type);
-        return klass->enumtype;
+        if (type->type == IL2CPP_TYPE_VALUETYPE)
+        {
+            const Il2CppTypeDefinition typeDefinition = hybridclr::interop::Il2CppApi::GetTypeDefinitionFromTypeHandle(type->data.typeHandle);
+            return (typeDefinition.bitfield >> (hybridclr::interop::kBitIsEnum - 1)) & 0x1;
+        }
+        if (type->type == IL2CPP_TYPE_GENERICINST)
+        {
+            return IsEnum(type->data.generic_class->type);
+        }
+        return false;
     }
 
     bool Type::IsPointerType(const Il2CppType *type)
@@ -1248,8 +1287,22 @@ namespace vm
     {
         typedef void (*DelegateCtor)(Il2CppDelegate* delegate, Il2CppObject* target, intptr_t method, MethodInfo* hiddenMethodInfo);
         const MethodInfo* ctor = Class::GetMethodFromName(delegate->object.klass, ".ctor", 2);
+        if (ctor->methodPointer == nullptr || ctor->isMethodPointerImplementedByInterp)
+        {
+            hybridclr::interop::HybridClrApi::SetupInterpreterImplementationForAotGeneratedMethod(ctor);
+            delegate->target = target;
+            delegate->method = method;
+            delegate->invoke_impl = method->methodPointer;
+            delegate->invoke_impl_this = target;
+            return;
+        }
         void* ctorArgs[2] = {target, (void*)&method};
         ctor->invoker_method(ctor->methodPointer, ctor, delegate, ctorArgs, NULL);
+    }
+
+    void Public_InvokeDelegateConstructor(Il2CppDelegate* delegate, Il2CppObject* target, const MethodInfo* method)
+    {
+        InvokeDelegateConstructor(delegate, target, method);
     }
 
 /**
@@ -1266,16 +1319,26 @@ namespace vm
     void Type::ConstructClosedDelegate(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr, const MethodInfo* method)
     {
         InvokeDelegateConstructor(delegate, target, method);
-        SetClosedDelegateInvokeMethod(delegate, target, addr);
+        SetClosedDelegateInvokeMethod(delegate, target, addr, NULL);
     }
 
-    void Type::SetClosedDelegateInvokeMethod(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr)
+    void Type::SetClosedDelegateInvokeMethod(Il2CppDelegate* delegate, Il2CppObject* target, Il2CppMethodPointer addr, InvokerMethod invoker)
     {
         // For a closed delegate we set our invoke_impl to the method we want to invoke and the "this" we'll pass to the invoke_impl to the target
         // This reduces the cost of a closed delegate call to normal virtual call
         delegate->method_ptr = addr;
-        delegate->invoke_impl = addr;
         delegate->invoke_impl_this = target;
+
+        bool isViaInvoker = (Il2CppMethodPointer)delegate->method->invoker_method == delegate->invoke_impl;
+        if (!isViaInvoker)
+            delegate->invoke_impl = addr;
+        else if (invoker)
+            delegate->invoke_impl = (Il2CppMethodPointer)invoker;
+    }
+
+    Il2CppObject* Type::GetDelegateTarget(Il2CppDelegate* delegate)
+    {
+        return delegate->target;
     }
 
 /**

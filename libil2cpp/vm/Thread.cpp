@@ -1,4 +1,4 @@
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
 
 #include "il2cpp-config.h"
 #include "os/Mutex.h"
@@ -14,8 +14,8 @@
 #include "vm/StackTrace.h"
 #include "vm/Thread.h"
 #include "vm/String.h"
-#include "gc/Allocator.h"
 #include "gc/GarbageCollector.h"
+#include "gc/GCTrackedVector.h"
 #include "gc/GCHandle.h"
 #include "gc/WriteBarrier.h"
 #include "utils/Memory.h"
@@ -29,13 +29,15 @@
 #include "Cpp/Atomic.h"
 #include "Cpp/ReentrantLock.h"
 
+#include "hybridclr/interop/HybridClrApi.h"
+
 namespace il2cpp
 {
 namespace vm
 {
     Il2CppThread* Thread::s_MainThread = NULL;
 
-    typedef std::vector<Il2CppThread*, il2cpp::gc::Allocator<Il2CppThread*> > GCTrackedThreadVector;
+    typedef il2cpp::gc::GCTrackedVector<Il2CppThread*> GCTrackedThreadVector;
 
     // we need to allocate this ourselves so the CRT does not initialize it and try to allocate GC memory on startup before the GC is initialized
     static GCTrackedThreadVector* s_AttachedThreads;
@@ -286,7 +288,7 @@ namespace vm
 #if IL2CPP_MONO_DEBUGGER
         utils::Debugger::FreeThreadLocalData();
 #endif
-
+        hybridclr::interop::HybridClrApi::FreeMachineStateOfCurrentThread();
         os::Thread::DetachCurrentThread();
         s_CurrentThread.SetValue(NULL);
     }
@@ -845,7 +847,7 @@ namespace vm
     {
         // The os::Thread object is deallocated in the InternalThread::Thread_free_internal icall, which
         // is called from the managed thread finalizer.
-        os::Thread* osThread = new os::Thread();
+        os::Thread* osThread = os::Thread::Allocate();
         Il2CppThread* managedThread = (Il2CppThread*)Object::New(il2cpp_defaults.thread_class);
 
         SetupInternalManagedThread(managedThread, osThread);
@@ -867,7 +869,10 @@ namespace vm
         il2cpp::os::ErrorCode status = osThread->Run(&ThreadStart, startData);
         if (status != il2cpp::os::kErrorCodeSuccess)
         {
-            delete osThread;
+            // ThreadStart releases startData, but it never ran.
+            delete startData->m_Semaphore;
+            gc::GarbageCollector::FreeFixed(startData);
+            os::Thread::Free(osThread);
             return NULL;
         }
 

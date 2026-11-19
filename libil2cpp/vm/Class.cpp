@@ -39,6 +39,9 @@
 #include "utils/InitOnce.h"
 #include "utils/StringUtils.h"
 #include "utils/HashUtils.h"
+
+#include "hybridclr/interop/HybridClrApi.h"
+
 #include <string>
 #include <memory.h>
 #include <algorithm>
@@ -54,6 +57,7 @@ namespace vm
     static int32_t s_FinalizerSlot = -1;
     static int32_t s_GetHashCodeSlot = -1;
     static Il2CppClass* s_EmptyClassList[] = {NULL};
+    static Il2CppRuntimeInterfaceData s_EmptyInterfaceList[1] = {{NULL, kInvalidInterfaceOffset, 0}};
     static MethodInfo* s_EmptyMethodList[] = {NULL};
     static EventInfo* s_EmptyEventList = NULL;
     static PropertyInfo* s_EmptyPropertyList = NULL;
@@ -180,47 +184,151 @@ namespace vm
         return klass;
     }
 
-    static Il2CppClass** SetupInterfacesLocked(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock)
+    // Append (itf, depth) to buffer, deduplicating on interfaceType and keeping the
+    // smallest depth seen. New entries get kInvalidInterfaceOffset; the dispatchable
+    // prefix's real offsets are seeded separately.
+    static int32_t AppendInterface(Il2CppRuntimeInterfaceData* buffer, int32_t currentInterfaceIndex, Il2CppClass* itf, int32_t depth)
     {
-        if (klass->implementedInterfaces != NULL)
-            return klass->implementedInterfaces;
+        IL2CPP_ASSERT(depth >= 0);
+        for (int32_t i = 0; i < currentInterfaceIndex; ++i)
+        {
+            if (buffer[i].interfaceType == itf)
+            {
+                if (depth < buffer[i].depth)
+                    buffer[i].depth = depth;
+                return currentInterfaceIndex;
+            }
+        }
+        buffer[currentInterfaceIndex].interfaceType = itf;
+        buffer[currentInterfaceIndex].offset = kInvalidInterfaceOffset;
+        buffer[currentInterfaceIndex].depth = depth;
+        return currentInterfaceIndex + 1;
+    }
 
-        Il2CppClass** implementedInterfaces = NULL;
+    static Il2CppRuntimeInterfaceData* SetupInterfacesLocked(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock)
+    {
+        if (klass->interfaces != NULL)
+            return klass->interfaces;
+
+        Il2CppRuntimeInterfaceData* interfaces = NULL;
 
         if (klass->generic_class)
         {
+            // Inflate each entry from the generic type definition, preserving offset and depth.
             Il2CppClass* genericTypeDefinition = GenericClass::GetTypeDefinition(klass->generic_class);
-            Il2CppGenericContext* context = &klass->generic_class->context;
+            const Il2CppGenericInst* classInst = GenericClass::GetInstance(klass->generic_class);
 
-            if (genericTypeDefinition->interfaces_count > 0)
+            SetupInterfacesLocked(genericTypeDefinition, lock);
+
+            klass->interface_offsets_count = genericTypeDefinition->interface_offsets_count;
+            klass->interfaces_count = genericTypeDefinition->interfaces_count;
+            if (klass->interfaces_count > 0)
             {
-                IL2CPP_ASSERT(genericTypeDefinition->interfaces_count == klass->interfaces_count);
-                implementedInterfaces = (Il2CppClass**)MetadataCalloc(genericTypeDefinition->interfaces_count, sizeof(Il2CppClass*));
-                for (uint16_t i = 0; i < genericTypeDefinition->interfaces_count; i++)
-                    implementedInterfaces[i] = Class::FromIl2CppType(il2cpp::metadata::GenericMetadata::InflateIfNeeded(MetadataCache::GetInterfaceFromOffset(genericTypeDefinition, i), context, false));
+                interfaces = (Il2CppRuntimeInterfaceData*)MetadataCalloc(klass->interfaces_count, sizeof(Il2CppRuntimeInterfaceData));
+                for (uint16_t i = 0; i < klass->interfaces_count; i++)
+                {
+                    const Il2CppRuntimeInterfaceData& src = genericTypeDefinition->interfaces[i];
+                    IL2CPP_ASSERT(src.depth >= 0);
+                    interfaces[i].interfaceType = Class::FromIl2CppType(il2cpp::metadata::GenericMetadata::InflateIfNeeded(&src.interfaceType->byval_arg, classInst, false));
+                    Class::InitLocked(interfaces[i].interfaceType, lock);
+                    interfaces[i].offset = src.offset;
+                    interfaces[i].depth = src.depth;
+                }
             }
         }
         else if (klass->rank > 0)
         {
-            implementedInterfaces = il2cpp::metadata::ArrayMetadata::CreateArrayInterfacesLocked(klass, lock);
+            interfaces = il2cpp::metadata::ArrayMetadata::CreateArrayInterfacesLocked(klass, lock);
         }
         else
         {
-            if (klass->interfaces_count > 0)
+            // klass->interfaces_count starts as the directly-declared count from metadata
+            // and is overwritten with the closure size at the end. The recursive setups
+            // below only mutate the recursed types' counts, not klass's.
+            uint16_t directCount = klass->interfaces_count;
+            uint16_t offsetCount = klass->interface_offsets_count;
+
+            for (uint16_t i = 0; i < directCount; ++i)
+                SetupInterfacesLocked(Class::FromIl2CppType(MetadataCache::GetInterfaceFromOffset(klass, i)), lock);
+            if (klass->parent != NULL)
+                SetupInterfacesLocked(klass->parent, lock);
+
+            // Upper-bound the closure: each direct interface contributes itself + its closure;
+            // parent contributes its full closure. Overestimates when interfaces are reachable
+            // via multiple paths; tail slack is harmless (MetadataMalloc is a bump allocator).
+            size_t upperBound = 0;
+            for (uint16_t i = 0; i < directCount; ++i)
+                upperBound += 1 + Class::FromIl2CppType(MetadataCache::GetInterfaceFromOffset(klass, i))->interfaces_count;
+            if (klass->parent != NULL)
+                upperBound += klass->parent->interfaces_count;
+
+            klass->interfaces_count = 0;
+            if (upperBound > 0)
             {
-                implementedInterfaces = (Il2CppClass**)MetadataCalloc(klass->interfaces_count, sizeof(Il2CppClass*));
-                for (uint16_t i = 0; i < klass->interfaces_count; i++)
-                    implementedInterfaces[i] = Class::FromIl2CppType(MetadataCache::GetInterfaceFromOffset(klass, i));
+                IL2CPP_ASSERT(upperBound <= std::numeric_limits<uint16_t>::max());
+                interfaces = (Il2CppRuntimeInterfaceData*)MetadataCalloc(upperBound, sizeof(Il2CppRuntimeInterfaceData));
+                int32_t index = 0;
+
+                // Seed dispatchable prefix in metadata order (load-bearing for
+                // OverrideBaseClassVtableGenericVariants's variant-match tie-breaking).
+                // Depth starts at INT32_MAX so the closure walk below lowers it via
+                // AppendInterface's min-depth dedup.
+                for (int32_t i = 0; i < offsetCount; ++i)
+                {
+                    Il2CppInterfaceOffsetInfo info = MetadataCache::GetInterfaceOffsetInfo(klass, i);
+                    interfaces[index].interfaceType = Class::FromIl2CppType(info.interfaceType);
+                    Class::InitLocked(interfaces[i].interfaceType, lock);
+                    interfaces[index].offset = info.offset;
+                    interfaces[index].depth = std::numeric_limits<int32_t>::max();
+                    ++index;
+                }
+
+                // Direct interfaces at depth 0 + their closures at depth+1, then parent's closure.
+                for (uint16_t i = 0; i < directCount; ++i)
+                {
+                    Il2CppClass* itf = Class::FromIl2CppType(MetadataCache::GetInterfaceFromOffset(klass, i));
+                    index = AppendInterface(interfaces, index, itf, 0);
+                    for (uint16_t j = 0; j < itf->interfaces_count; ++j)
+                    {
+                        const Il2CppRuntimeInterfaceData& src = itf->interfaces[j];
+                        IL2CPP_ASSERT(src.depth >= 0);
+                        index = AppendInterface(interfaces, index, src.interfaceType, 1 + src.depth);
+                    }
+                }
+                if (klass->parent != NULL)
+                {
+                    for (uint16_t i = 0; i < klass->parent->interfaces_count; ++i)
+                    {
+                        const Il2CppRuntimeInterfaceData& src = klass->parent->interfaces[i];
+                        IL2CPP_ASSERT(src.depth >= 0);
+                        index = AppendInterface(interfaces, index, src.interfaceType, 1 + src.depth);
+                    }
+                }
+
+                IL2CPP_ASSERT(index <= std::numeric_limits<uint16_t>::max());
+                klass->interfaces_count = (uint16_t)index;
             }
         }
 
-        if (implementedInterfaces == NULL)
+        if (interfaces == NULL)
         {
             IL2CPP_ASSERT(klass->interfaces_count == 0);
-            implementedInterfaces = s_EmptyClassList;
+            IL2CPP_ASSERT(klass->interface_offsets_count == 0);
+            interfaces = s_EmptyInterfaceList;
         }
 
-        return implementedInterfaces;
+#if IL2CPP_DEBUG
+        // Enforce klass->interfaces layout invariants documented on Il2CppRuntimeInterfaceData.
+        IL2CPP_ASSERT(klass->interface_offsets_count <= klass->interfaces_count);
+        for (uint16_t i = 0; i < klass->interface_offsets_count; ++i)
+            IL2CPP_ASSERT(interfaces[i].offset >= 0);
+        for (uint16_t i = klass->interface_offsets_count; i < klass->interfaces_count; ++i)
+            IL2CPP_ASSERT(interfaces[i].offset == kInvalidInterfaceOffset);
+#endif
+
+        // Publish before returning so recursive callers can read klass->interfaces directly.
+        il2cpp::os::Atomic::PublishPointer(&klass->interfaces, interfaces);
+        return interfaces;
     }
 
     typedef Il2CppHashMap<Il2CppMetadataGenericParameterHandle, Il2CppClass*, utils::PassThroughHash<Il2CppMetadataGenericParameterHandle> > GenericParameterMap;
@@ -259,7 +367,9 @@ namespace vm
 
         klass->instance_size = sizeof(void*);
         klass->stack_slot_size = sizeof(void*);
-        klass->thread_static_fields_size = -1;
+        // I don't known why this is -1, but it causes some problems, so we set it to 0
+        // klass->thread_static_fields_size = -1;
+        klass->thread_static_fields_size = 0;
         klass->native_size = -1;
         klass->size_inited = true;
         klass->typeHierarchyDepth = 1;
@@ -384,22 +494,20 @@ namespace vm
         if (!iter)
             return NULL;
 
-        if (!*iter)
-        {
-            Il2CppClass** interfaces =  Class::GetInterfaces(klass);
-            *iter = &interfaces[0];
-            return interfaces[0];
-        }
+        // Return only directly-declared interfaces (depth == 0). depth > 0 are inherited
+        // or transitively reachable; depth < 0 are array-assignability grafts.
+        Il2CppRuntimeInterfaceData* interfaces = Class::GetInterfaces(klass);
+        Il2CppRuntimeInterfaceData* end = &interfaces[klass->interfaces_count];
+        Il2CppRuntimeInterfaceData* cursor = *iter ? ((Il2CppRuntimeInterfaceData*)*iter) + 1 : interfaces;
 
-        Il2CppClass** interfaceAddress = (Il2CppClass**)*iter;
-        interfaceAddress++;
-        if (interfaceAddress < &klass->implementedInterfaces[klass->interfaces_count])
-        {
-            *iter = interfaceAddress;
-            return *interfaceAddress;
-        }
+        while (cursor < end && cursor->depth != 0)
+            cursor++;
 
-        return NULL;
+        if (cursor >= end)
+            return NULL;
+
+        *iter = cursor;
+        return cursor->interfaceType;
     }
 
     const MethodInfo* Class::GetMethods(Il2CppClass *klass, void* *iter)
@@ -618,7 +726,7 @@ namespace vm
             }
             message += klass->name;
             message += "'";
-            Class::SetClassInitializationError(klass, il2cpp::vm::Exception::GetTypeLoadException(message.c_str()));
+            Class::SetClassInitializationError(klass, il2cpp::vm::Exception::GetTypeLoadException(message.c_str(), klass->name));
 
             size = 1;
         }
@@ -647,8 +755,8 @@ namespace vm
         if (klass == oklass)
             return true;
 
-        ClassInlines::InitFromCodegen(klass);
-        ClassInlines::InitFromCodegen(oklass);
+        Class::Init(klass);
+        Class::Init(oklass);
 
         // Following checks are always going to fail for interfaces
         if (!IsInterface(klass))
@@ -689,44 +797,27 @@ namespace vm
             return ClassInlines::HasParentUnsafe(oklass, klass);
         }
 
+        // oklass->interfaces is the complete transitive closure (base class hops, interface-
+        // to-interface hops, and for arrays the CLR's grafted assignability interfaces). A
+        // single flat scan covers all the cases that used to need a parent-chain walk.
         if (klass->generic_class != NULL)
         {
             // checking for simple reference equality is not enough in this case because generic interface might have covariant and/or contravariant parameters
-            for (Il2CppClass* iter = oklass; iter != NULL; iter = iter->parent)
+            if (IsGenericClassAssignableFrom(klass, oklass, oklass))
+                return true;
+
+            for (uint16_t i = 0; i < oklass->interfaces_count; ++i)
             {
-                if (IsGenericClassAssignableFrom(klass, iter, oklass))
+                if (IsGenericClassAssignableFrom(klass, oklass->interfaces[i].interfaceType, oklass))
                     return true;
-
-                for (uint16_t i = 0; i < iter->interfaces_count; ++i)
-                {
-                    if (IsGenericClassAssignableFrom(klass, iter->implementedInterfaces[i], oklass))
-                        return true;
-                }
-
-                for (uint16_t i = 0; i < iter->interface_offsets_count; ++i)
-                {
-                    if (IsGenericClassAssignableFrom(klass, iter->interfaceOffsets[i].interfaceType, oklass))
-                        return true;
-                }
             }
         }
         else
         {
-            for (Il2CppClass* iter = oklass; iter != NULL; iter = iter->parent)
+            for (uint16_t i = 0; i < oklass->interfaces_count; ++i)
             {
-                for (uint16_t i = 0; i < iter->interfaces_count; ++i)
-                {
-                    if (iter->implementedInterfaces[i] == klass)
-                        return true;
-                }
-
-                // Check the interfaces we may have grafted on to the type (e.g IList,
-                // ICollection, IEnumerable for array types).
-                for (uint16_t i = 0; i < iter->interface_offsets_count; ++i)
-                {
-                    if (iter->interfaceOffsets[i].interfaceType == klass)
-                        return true;
-                }
+                if (oklass->interfaces[i].interfaceType == klass)
+                    return true;
             }
         }
 
@@ -745,6 +836,108 @@ namespace vm
             return false;
 
         return IsAssignableFrom(klass, klassc);
+    }
+
+    bool Class::IsGenericClassAssignableFromVarianceSameDefinition(const Il2CppClass* klass, const Il2CppClass* oklass, const Il2CppClass* implementingClass)
+    {
+        const Il2CppGenericClass* genericClass = klass->generic_class;
+        const Il2CppGenericClass* oGenericClass = oklass->generic_class;
+
+        // For arrays or System.Array/InternalEnumerator<T> we need to follow the array variance rules when looking for an
+        // generic interface i.e. Int32[] should be assignable to IEnumerable<UInt32>
+        const bool useArrayVariance = implementingClass->rank || implementingClass->declaringType == il2cpp_defaults.array_class;
+
+        // Generic instances are unique per argument list, so klass != oklass means some argument differs. With no variant
+        // parameter, only the array variance rules can still make the types assignable. The instance caches whether its
+        // definition has a variant parameter, so this rejects without looking up the definition.
+        const Il2CppGenericInst* genericInst = GenericClass::GetInstance(genericClass);
+        const Il2CppGenericInst* oGenericInst = GenericClass::GetInstance(oGenericClass);
+
+        IL2CPP_ASSERT(oGenericInst->type_argc == genericInst->type_argc);
+
+        const Il2CppType** genericArgs = genericInst->type_argv;
+        const Il2CppType** oGenericArgs = oGenericInst->type_argv;
+
+        uint32_t genericArgCount = genericInst->type_argc;
+
+        if (!klass->has_variant_generic_parameters && !useArrayVariance)
+        {
+#if IL2CPP_DEBUG
+            // Rejecting here relies on distinct instances of a definition having some argument whose class differs. Two
+            // Il2CppTypes that Il2CppTypeEqualityComparer tells apart but that resolve to the same class would break that,
+            // for example IL2CPP_TYPE_OBJECT and an IL2CPP_TYPE_CLASS naming System.Object.
+            bool anyArgumentClassDiffers = false;
+            for (uint32_t argIndex = 0; argIndex < genericArgCount; argIndex++)
+                anyArgumentClassDiffers |= Class::FromIl2CppType(genericArgs[argIndex]) != Class::FromIl2CppType(oGenericArgs[argIndex]);
+            IL2CPP_ASSERT(anyArgumentClassDiffers && "Distinct generic instances resolve every argument to the same class");
+#endif
+            return false;
+        }
+
+        // Only a definition with a variant parameter stores its flags, one entry per generic parameter (GenericClass::CreateClass
+        // asserts that matches every instance's argument count). Without one every parameter is non-variant, so the array
+        // variance rules alone don't need the definition.
+        const bool hasVariance = klass->has_variant_generic_parameters;
+        const uint16_t* parameterVarianceFlags = nullptr;
+        if (hasVariance)
+        {
+            // GenericClass::CreateClass sets up the flags for the generic type definition before any instance exists.
+            Il2CppClass* genericTypeDefinition = GenericClass::GetTypeDefinition_OnlyCached(genericClass);
+            IL2CPP_ASSERT(genericTypeDefinition);
+            parameterVarianceFlags = genericTypeDefinition->genericParameterVarianceFlags;
+            IL2CPP_ASSERT(parameterVarianceFlags);
+        }
+
+        uint32_t i = 0;
+        do
+        {
+            int32_t parameterVariance = hasVariance ? parameterVarianceFlags[i] : IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_NON_VARIANT;
+            const Il2CppType* genericArg = genericArgs[i];
+            const Il2CppType* oGenericArg = oGenericArgs[i];
+
+            // This is intentionally a bitwise OR - these checks are cheap reads and are independent
+            if (Type::IsValueType(genericArg) | Type::IsValueType(oGenericArg))
+                parameterVariance = IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_NON_VARIANT;
+
+            Il2CppClass* genericParameterType = Class::FromIl2CppType(genericArg);
+            Il2CppClass* oGenericParameterType = Class::FromIl2CppType(oGenericArg);
+
+            switch (parameterVariance)
+            {
+                case IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_NON_VARIANT:
+                    if (genericParameterType != oGenericParameterType)
+                    {
+                        if (useArrayVariance)
+                        {
+                            IL2CPP_ASSERT(implementingClass->rank || strcmp(implementingClass->name, "InternalEnumerator`1") == 0);
+
+                            if (metadata::ArrayMetadata::GetArrayVarianceReducedType(genericParameterType) != metadata::ArrayMetadata::GetArrayVarianceReducedType(oGenericParameterType))
+                                return false;
+                        }
+                        else
+                        {
+                            return false;
+                        }
+                    }
+                    break;
+                case IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_COVARIANT:
+                    if (!Class::IsAssignableFrom(genericParameterType, oGenericParameterType))
+                        return false;
+                    break;
+                case IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_CONTRAVARIANT:
+                    if (!Class::IsAssignableFrom(oGenericParameterType, genericParameterType))
+                        return false;
+                    break;
+                default:
+                    IL2CPP_ASSERT(false && "Invalid generic parameter variance");
+                    return false;
+            }
+
+            i++;
+        }
+        while (i < genericArgCount);
+
+        return true;
     }
 
     bool Class::IsGeneric(const Il2CppClass *klass)
@@ -990,7 +1183,7 @@ namespace vm
             }
             else
             {
-#if IL2CPP_ENABLE_VALIDATE_FIELD_LAYOUT
+#if IL2CPP_VALIDATE_FIELD_LAYOUT
                 ValidateFieldOffsets(FIELD_LAYOUT_INSTANCE, klass, instanceSize, layoutData.FieldOffsets);
                 ValidateFieldOffsets(FIELD_LAYOUT_STATIC, klass, staticSize, staticLayoutData.FieldOffsets);
                 ValidateFieldOffsets(FIELD_LAYOUT_THREADSTATIC, klass, threadStaticSize, threadStaticLayoutData.FieldOffsets);
@@ -1124,25 +1317,35 @@ namespace vm
 
             MethodIndex end = klass->method_count;
 
+            bool isInterpreterKlass = hybridclr::interop::HybridClrApi::IsInterpreterKlass(klass);
             for (MethodIndex index = 0; index < end; ++index)
             {
                 Il2CppMetadataMethodInfo methodInfo = MetadataCache::GetMethodInfo(klass, index);
 
                 newMethod->name = methodInfo.name;
+                newMethod->klass = klass;
+                newMethod->flags = methodInfo.flags;
+                newMethod->iflags = methodInfo.iflags;
+                newMethod->slot = methodInfo.slot;
+                newMethod->is_inflated = false;
+                newMethod->token = methodInfo.token;
+                newMethod->methodMetadataHandle = methodInfo.handle;
 
                 newMethod->methodPointer = MetadataCache::GetMethodPointer(klass->image, methodInfo.token);
 
-                if (klass->byval_arg.valuetype)
+                if (Method::RequiresAdjustorThunk(newMethod))
                 {
                     Il2CppMethodPointer adjustorThunk = MetadataCache::GetAdjustorThunk(klass->image, methodInfo.token);
                     if (adjustorThunk != NULL)
                         newMethod->virtualMethodPointer = adjustorThunk;
+                    else
+                        newMethod->virtualMethodPointer = Method::GetEntryPointNotFoundMethodInfo()->methodPointer;
                 }
-                // We did not find an adjustor thunk, or maybe did not need to look for one. Let's get the real method pointer.
-                if (newMethod->virtualMethodPointer == NULL)
+                else
+                {
                     newMethod->virtualMethodPointer = newMethod->methodPointer;
+                }
 
-                newMethod->klass = klass;
                 newMethod->return_type = methodInfo.return_type;
 
                 newMethod->parameters_count = (uint8_t)methodInfo.parameterCount;
@@ -1155,12 +1358,6 @@ namespace vm
                 }
                 newMethod->parameters = parameters;
 
-                newMethod->flags = methodInfo.flags;
-                newMethod->iflags = methodInfo.iflags;
-                newMethod->slot = methodInfo.slot;
-                newMethod->is_inflated = false;
-                newMethod->token = methodInfo.token;
-                newMethod->methodMetadataHandle = methodInfo.handle;
                 newMethod->genericContainerHandle = MetadataCache::GetGenericContainerFromMethod(methodInfo.handle);
                 if (newMethod->genericContainerHandle)
                     newMethod->is_generic = true;
@@ -1178,6 +1375,11 @@ namespace vm
                     newMethod->methodPointer = stubs.methodPointer;
                     newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
                 }
+                newMethod->isMethodPointerImplementedByInterp = isInterpreterKlass;
+                //newMethod->isVirtualMethodPointerImplementedByInterp = isInterpreterKlass;
+                newMethod->isMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer);
+                //newMethod->isVirtualMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer);
+                //newMethod->hasTryImplementedByInterp = 1;
 
 
                 methodTable[index] = newMethod;
@@ -1225,47 +1427,16 @@ namespace vm
         });
     }
 
-    static bool GetInterfaceImplementationDepthLocked(const Il2CppClass* klass, const Il2CppClass* itf, const il2cpp::os::FastAutoLock& lock, int* depth)
-    {
-        const int GET_IMPLEMENTATION_DEPTH_MAX = 100;
-
-        // Prevent infinite recursion, depth is arbitrary
-        if (*depth > GET_IMPLEMENTATION_DEPTH_MAX)
-            return true;
-
-        for (uint16_t i = 0; i < klass->interfaces_count; i++)
-        {
-            if (klass->implementedInterfaces[i] == itf)
-            {
-                (*depth)++;
-                return true;
-            }
-        }
-
-        for (uint16_t i = 0; i < klass->interfaces_count; i++)
-        {
-            Class::InitLocked(klass->implementedInterfaces[i], lock);
-            if (GetInterfaceImplementationDepthLocked(klass->implementedInterfaces[i], itf, lock, depth))
-            {
-                (*depth)++;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     static int GetInterfaceImplementationDepthLocked(const Il2CppClass* klass, const Il2CppClass* itf, const il2cpp::os::FastAutoLock& lock)
     {
-        int depth = 0;
-        while (klass != NULL)
+        // The depth baked into each entry already accounts for both parent-chain and
+        // interface-to-interface hops.
+        for (uint16_t i = 0; i < klass->interfaces_count; i++)
         {
-            if (GetInterfaceImplementationDepthLocked(klass, itf, lock, &depth))
-                break;
-            klass = klass->parent;
-            depth++;
+            if (klass->interfaces[i].interfaceType == itf)
+                return klass->interfaces[i].depth;
         }
-        return depth;
+        return 0;
     }
 
     static void OverrideBaseClassVtableGenericVariants(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock)
@@ -1287,7 +1458,7 @@ namespace vm
 
         for (uint16_t i = 0; i < klass->interface_offsets_count; i++)
         {
-            Il2CppClass* interfaceType = klass->interfaceOffsets[i].interfaceType;
+            Il2CppClass* interfaceType = klass->interfaces[i].interfaceType;
 
             // Skip non-generic interfaces, no variance here
             if (!Class::IsInflated(interfaceType))
@@ -1300,7 +1471,7 @@ namespace vm
                 if (i == j)
                     continue;
 
-                const Il2CppClass* checkInterfaceType = klass->interfaceOffsets[j].interfaceType;
+                const Il2CppClass* checkInterfaceType = klass->interfaces[j].interfaceType;
 
                 // Skip any non-generic interfaces
                 if (!Class::IsInflated(checkInterfaceType))
@@ -1313,8 +1484,8 @@ namespace vm
                 // Check if the interface we found is a wider variant of the interface we are currently looking at
                 if (Class::IsGenericClassAssignableFromVariance(interfaceType, checkInterfaceType))
                 {
-                    int32_t fromSlot = klass->interfaceOffsets[i].offset;
-                    int32_t toSlot = klass->interfaceOffsets[j].offset;
+                    int32_t fromSlot = klass->interfaces[i].offset;
+                    int32_t toSlot = klass->interfaces[j].offset;
                     int virtualMethodCount = MetadataCache::GetVirtualMethodCount(interfaceType);
 
                     // Go through each vtable entry, overriding the entry if the new implementation is implemented on a more derived class
@@ -1373,18 +1544,7 @@ namespace vm
         if (klass->generic_class)
         {
             Il2CppClass* genericTypeDefinition = GenericClass::GetTypeDefinition(klass->generic_class);
-            Il2CppGenericContext* context = &klass->generic_class->context;
-            if (genericTypeDefinition->interface_offsets_count > 0 && klass->interfaceOffsets == NULL)
-            {
-                klass->interface_offsets_count = genericTypeDefinition->interface_offsets_count;
-                klass->interfaceOffsets = (Il2CppRuntimeInterfaceOffsetPair*)MetadataCalloc(genericTypeDefinition->interface_offsets_count, sizeof(Il2CppRuntimeInterfaceOffsetPair));
-                for (uint16_t i = 0; i < genericTypeDefinition->interface_offsets_count; i++)
-                {
-                    Il2CppInterfaceOffsetInfo interfaceOffset = MetadataCache::GetInterfaceOffsetInfo(genericTypeDefinition, i);
-                    klass->interfaceOffsets[i].offset = interfaceOffset.offset;
-                    klass->interfaceOffsets[i].interfaceType = Class::FromIl2CppType(il2cpp::metadata::GenericMetadata::InflateIfNeeded(interfaceOffset.interfaceType, context, false));
-                }
-            }
+            const Il2CppGenericInst* classInst = GenericClass::GetInstance(klass->generic_class);
 
             if (genericTypeDefinition->vtable_count > 0)
             {
@@ -1397,22 +1557,19 @@ namespace vm
                     {
                         if (method && method->is_inflated)
                         {
-                            Il2CppGenericMethod genericMethod = il2cpp::metadata::GenericMetadata::Inflate(*method->genericMethod, context);
-                            method = il2cpp::metadata::GenericMethod::GetMethod(genericMethod);
+                            Il2CppGenericMethod genericMethod = il2cpp::metadata::GenericMetadata::Inflate(*method->genericMethod, classInst);
+                            // Do not inflate the RGCTX here, code at the end of InitLocked will ensure that method RGCTX's are inflated
+                            method = il2cpp::metadata::GenericMethod::GetMethod(genericMethod, IL2CPP_RGCTX_INIT_MODE_DISABLE);
                         }
                         if (method && method->klass && Class::IsGeneric(method->klass))
                         {
-                            method = il2cpp::metadata::GenericMethod::GetMethod(method, context->class_inst, NULL);
+                            method = il2cpp::metadata::GenericMethod::GetMethod(method, classInst, NULL);
                         }
                     }
 
                     klass->vtable[i].method = method;
                     if (method != NULL)
                     {
-                        // For default interface methods on generic interfaces we need to ensure that their rgctx's are initialized
-                        if (method->klass != NULL && method->klass != klass && Method::IsDefaultInterfaceMethodOnGenericInstance(method))
-                            Class::InitLocked(method->klass, lock);
-
                         if (method->virtualMethodPointer)
                             klass->vtable[i].methodPtr = method->virtualMethodPointer;
                         else if (method->is_inflated && !method->is_generic && !method->genericMethod->context.method_inst)
@@ -1435,17 +1592,6 @@ namespace vm
         }
         else
         {
-            if (klass->interface_offsets_count > 0 && klass->interfaceOffsets == NULL)
-            {
-                klass->interfaceOffsets = (Il2CppRuntimeInterfaceOffsetPair*)MetadataCalloc(klass->interface_offsets_count, sizeof(Il2CppRuntimeInterfaceOffsetPair));
-                for (uint16_t i = 0; i < klass->interface_offsets_count; i++)
-                {
-                    Il2CppInterfaceOffsetInfo interfaceOffset = MetadataCache::GetInterfaceOffsetInfo(klass, i);
-                    klass->interfaceOffsets[i].offset = interfaceOffset.offset;
-                    klass->interfaceOffsets[i].interfaceType = Class::FromIl2CppType(interfaceOffset.interfaceType);
-                }
-            }
-
             if (klass->vtable_count > 0)
             {
                 for (uint16_t i = 0; i < klass->vtable_count; i++)
@@ -1472,14 +1618,6 @@ namespace vm
         OverrideBaseClassVtableGenericVariants(klass, lock);
 
         klass->is_vtable_initialized = 1;
-
-        // loop over vtable and init rgctx for each method if needed
-        for (uint16_t i = 0; i < klass->vtable_count; i++)
-        {
-            const MethodInfo* method = klass->vtable[i].method;
-            if (method && Method::IsDefaultInterfaceMethodOnGenericInstance(method))
-                vm::Class::InitLocked(method->klass, lock);
-        }
     }
 
     static const EventInfo* SetupEventsLocked(Il2CppClass *klass, const il2cpp::os::FastAutoLock& lock)
@@ -1576,7 +1714,7 @@ namespace vm
         });
     }
 
-    static void SetupTypeHierarchyLocked(Il2CppClass *klass, const il2cpp::os::FastAutoLock& lock)
+    void Class::SetupTypeHierarchyLocked(Il2CppClass *klass, const il2cpp::os::FastAutoLock& lock)
     {
         if (klass->typeHierarchy != NULL)
             return;
@@ -1610,9 +1748,9 @@ namespace vm
         }
     }
 
-    Il2CppClass** Class::GetInterfaces(Il2CppClass *klass)
+    Il2CppRuntimeInterfaceData* Class::GetInterfaces(Il2CppClass *klass)
     {
-        return il2cpp::utils::InitOnce(&klass->implementedInterfaces, &g_MetadataLock, [klass](const il2cpp::os::FastAutoLock& lock) {
+        return il2cpp::utils::InitOnce(&klass->interfaces, &g_MetadataLock, [klass](const il2cpp::os::FastAutoLock& lock) {
             return SetupInterfacesLocked(klass, lock);
         });
     }
@@ -1626,19 +1764,41 @@ namespace vm
         klass->is_blittable = true;
     }
 
-    static void SetupGenericParameterFlags(Il2CppClass* klass)
+    static uint16_t GetGenericParameterVariance(Il2CppMetadataGenericContainerHandle containerHandle, GenericContainerParameterIndex index)
     {
+        return MetadataCache::GetGenericParameterFlags(MetadataCache::GetGenericParameterFromIndex(containerHandle, index)) & IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_VARIANCE_MASK;
+    }
+
+    bool Class::SetupGenericParameterFlagsLocked(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock)
+    {
+        // Every definition with no variant parameter points at this sentinel. The variance check only reads the flags of
+        // definitions with a variant parameter, so the sentinel just marks the definition as set up.
+        static const uint16_t s_noVariance = IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_NON_VARIANT;
+
         IL2CPP_ASSERT(Class::IsGenericTypeDefinition(klass));
 
-        auto containerHandle = Class::GetGenericContainer(klass);
-        auto genericParameterCount = MetadataCache::GetGenericContainerCount(containerHandle);
+        if (const uint16_t* existingFlags = klass->genericParameterVarianceFlags)
+            return existingFlags != &s_noVariance;
 
-        GenericParameterFlags* flags = (GenericParameterFlags*)MetadataMalloc(sizeof(GenericParameterFlags) + genericParameterCount * sizeof(uint16_t));
-        flags->count = genericParameterCount;
-        for (uint32_t i = 0; i < flags->count; i++)
-            flags->flags[i] = MetadataCache::GetGenericParameterFlags(MetadataCache::GetGenericParameterFromIndex(containerHandle, i));
+        // Variance is only legal on interface and delegate type parameters, so skip reading the metadata for anything else
+        uint16_t* variantFlags = nullptr;
+        if (Class::CanHaveVariantGenericParameters(klass))
+        {
+            auto containerHandle = Class::GetGenericContainer(klass);
+            auto genericParameterCount = MetadataCache::GetGenericContainerCount(containerHandle);
+            for (uint32_t i = 0; i < genericParameterCount; i++)
+            {
+                uint16_t variance = GetGenericParameterVariance(containerHandle, i);
+                // Allocate on the first variant parameter; the zeroed entries before it are already non-variant
+                if (variance != IL2CPP_GENERIC_PARAMETER_ATTRIBUTE_NON_VARIANT && variantFlags == nullptr)
+                    variantFlags = (uint16_t*)MetadataCalloc(genericParameterCount, sizeof(uint16_t));
+                if (variantFlags != nullptr)
+                    variantFlags[i] = variance;
+            }
+        }
 
-        klass->genericParameterFlags = flags;
+        il2cpp::os::Atomic::PublishPointer(&klass->genericParameterVarianceFlags, variantFlags != nullptr ? variantFlags : &s_noVariance);
+        return variantFlags != nullptr;
     }
 
     bool Class::InitLocked(Il2CppClass *klass, const il2cpp::os::FastAutoLock& lock)
@@ -1658,7 +1818,7 @@ namespace vm
             message += ":";
             message += klass->name;
             message += "' because generic types cannot have explicit layout.";
-            Class::SetClassInitializationError(klass, il2cpp::vm::Exception::GetTypeLoadException(message.c_str()));
+            Class::SetClassInitializationError(klass, il2cpp::vm::Exception::GetTypeLoadException(message.c_str(), klass->name));
             return false;
         }
 
@@ -1682,7 +1842,7 @@ namespace vm
                 InitLocked(element_class, lock);
         }
 
-        klass->implementedInterfaces = SetupInterfacesLocked(klass, lock);
+        klass->interfaces = SetupInterfacesLocked(klass, lock);
 
         if (klass->parent && !klass->parent->initialized)
             InitLocked(klass->parent, lock);
@@ -1719,6 +1879,7 @@ namespace vm
         }
 
         bool canBeInstantiated = !Class::IsGeneric(klass) && !il2cpp::metadata::GenericMetadata::ContainsGenericParameters(klass);
+        const Il2CppRGCTXData* rgctx = NULL;
 
         if (canBeInstantiated && !klass->initializationExceptionGCHandle)
         {
@@ -1730,18 +1891,27 @@ namespace vm
                 if (klass->genericRecursionDepth < il2cpp::metadata::GenericMetadata::GetMaximumRuntimeGenericDepth() || il2cpp::vm::Runtime::IsLazyRGCTXInflationEnabled())
                 {
                     Il2CppException* exc = NULL;
-                    klass->rgctx_data = il2cpp::metadata::GenericMetadata::InflateRGCTXLocked(klass->image, klass->token, &klass->generic_class->context, lock, &exc);
+                    rgctx = il2cpp::metadata::GenericMetadata::InflateRGCTXLocked(klass->image, klass->token, GenericClass::GetInstance(klass->generic_class), lock, &exc);
                     if (exc != NULL)
+                    {
+                        // Leave rgctx_data NULL so generated code takes the slow path and raises the error
+                        rgctx = NULL;
                         Class::SetClassInitializationError(klass, exc);
+                    }
                 }
             }
-        }
-        else if (Class::IsGenericTypeDefinition(klass))
-        {
-            SetupGenericParameterFlags(klass);
+
+            // loop over vtable and init rgctx for each method if needed
+            // This must be done after the vtable is initialized.  RGCTX inflation for constrained calls does a vtable lookup
+            for (uint16_t i = 0; i < klass->vtable_count; i++)
+            {
+                const MethodInfo* method = klass->vtable[i].method;
+                if (method && Method::IsDefaultInterfaceMethodOnGenericInstance(method))
+                    vm::Class::InitLocked(method->klass, lock);
+            }
         }
 
-        Class::PublishInitialized(klass);
+        Class::PublishInitialized(klass, rgctx);
 
         ++il2cpp_runtime_stats.initialized_class_count;
 
@@ -1777,6 +1947,14 @@ namespace vm
             IL2CPP_ASSERT(!klass->init_pending);
             InitLocked(klass, lock);
         }
+        else
+        {
+            // Pairs with the barrier in PublishInitialized. Without it, the caller's reads of state written
+            // during initialization (e.g. rgctx_data) can be satisfied before the read of initialized and
+            // observe stale values on weakly ordered CPUs. initialized is a bitfield, so use a fence rather
+            // than an acquire load.
+            il2cpp::os::Atomic::ReadMemoryBarrier();
+        }
     }
 
     void Class::SetClassInitializationError(Il2CppClass *klass, Il2CppException* error)
@@ -1785,8 +1963,24 @@ namespace vm
         PublishInitialized(klass);
     }
 
-    void Class::PublishInitialized(Il2CppClass *klass)
+    void Class::PublishInitialized(Il2CppClass *klass, const Il2CppRGCTXData* rgctx)
     {
+        // Generated code reads rgctx_data without g_MetadataLock and without checking that the class is
+        // initialized, so publish it only once the rest of the class is set up, just before the flags.
+        if (rgctx != NULL)
+        {
+            os::Atomic::PublishPointer(&klass->rgctx_data, rgctx);
+
+            MethodInfo** methods = const_cast<MethodInfo**>(klass->methods);
+            for (int i = 0; i < klass->method_count; i++)
+            {
+                // All non-generic methods on a generic class should share the same rgctx as the class.
+                // The release fence in PublishPointer above already orders these stores after the table.
+                if (!Method::IsGeneric(methods[i]))
+                    os::Atomic::StorePointerRelaxed(&methods[i]->rgctx_data, rgctx);
+            }
+        }
+
         // Update the initialized flags last, so that other threads can't see the class as initialized
         // until after everything else is set up.
         il2cpp::os::Atomic::FullMemoryBarrier();
@@ -1969,9 +2163,6 @@ namespace vm
 
     const MethodInfo* Class::GetCCtor(Il2CppClass *klass)
     {
-        if (!klass->has_cctor)
-            return NULL;
-
         return GetMethodFromNameFlags(klass, ".cctor", IgnoreNumberOfArguments, METHOD_ATTRIBUTE_SPECIAL_NAME);
     }
 
@@ -2162,6 +2353,92 @@ namespace vm
         }
     }
 
+    static void AddFieldToBitmap(Il2CppClass* klass, FieldInfo* field, size_t offset, size_t* bitmap, size_t& maxSetBit, const il2cpp::os::FastAutoLock* lockPtr)
+    {
+        const Il2CppType* type = Type::GetUnderlyingType(field->type);
+
+        if (type->byref)
+        {
+            ValidateGcFieldOffset(klass, offset);
+            set_bit(bitmap, offset / sizeof(void*));
+            maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
+            return;
+        }
+
+        switch (type->type)
+        {
+            case IL2CPP_TYPE_I1:
+            case IL2CPP_TYPE_U1:
+            case IL2CPP_TYPE_BOOLEAN:
+            case IL2CPP_TYPE_I2:
+            case IL2CPP_TYPE_U2:
+            case IL2CPP_TYPE_CHAR:
+            case IL2CPP_TYPE_I4:
+            case IL2CPP_TYPE_U4:
+            case IL2CPP_TYPE_I8:
+            case IL2CPP_TYPE_U8:
+            case IL2CPP_TYPE_I:
+            case IL2CPP_TYPE_U:
+            case IL2CPP_TYPE_R4:
+            case IL2CPP_TYPE_R8:
+            case IL2CPP_TYPE_PTR:
+            case IL2CPP_TYPE_FNPTR:
+                break;
+            case IL2CPP_TYPE_STRING:
+            case IL2CPP_TYPE_SZARRAY:
+            case IL2CPP_TYPE_CLASS:
+            case IL2CPP_TYPE_OBJECT:
+            case IL2CPP_TYPE_ARRAY:
+            case IL2CPP_TYPE_VAR:
+            case IL2CPP_TYPE_MVAR:
+            case IL2CPP_TYPE_BYREF:
+                ValidateGcFieldOffset(klass, offset);
+                set_bit(bitmap, offset / sizeof(void*));
+                maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
+                break;
+            case IL2CPP_TYPE_GENERICINST:
+                if (!Type::IsValueType(type))
+                {
+                    ValidateGcFieldOffset(klass, offset);
+                    set_bit(bitmap, offset / sizeof(void*));
+                    maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
+                    break;
+                }
+                else
+                {
+                    /* fall through */
+                }
+            case IL2CPP_TYPE_VALUETYPE:
+            {
+                Il2CppClass* fieldClass = Class::FromIl2CppType(field->type);
+
+                if (lockPtr == NULL)
+                    Class::SetupFields(fieldClass);
+                else
+                    SetupFieldsLocked(fieldClass, *lockPtr);
+
+                if (fieldClass->has_references)
+                    GetBitmapNoInit(fieldClass, bitmap, maxSetBit, offset - sizeof(Il2CppObject) /* nested field offset includes padding for boxed structure. Remove for struct fields */, lockPtr);
+                break;
+            }
+            default:
+                IL2CPP_NOT_IMPLEMENTED(Class::GetClassBitmap);
+                break;
+        }
+    }
+
+    // An InlineArrayAttribute type declares a single instance field that is repeated for the length of the inline array.
+    static int32_t GetInlineArrayLength(const Il2CppClass* klass)
+    {
+        const Il2CppClass* definitionClass = klass;
+        if (Class::IsInflated(klass))
+            definitionClass = GenericClass::GetTypeDefinition(klass->generic_class);
+
+        int32_t inlineArrayLength = MetadataCache::GetInlineArrayLengthForType(Class::GetType(definitionClass));
+        IL2CPP_ASSERT(inlineArrayLength >= 0);
+        return inlineArrayLength;
+    }
+
     void GetBitmapNoInit(Il2CppClass* klass, size_t* bitmap, size_t& maxSetBit, size_t parentOffset, const il2cpp::os::FastAutoLock* lockPtr)
     {
         Il2CppClass* currentClass = klass;
@@ -2176,75 +2453,17 @@ namespace vm
 
                 size_t offset = parentOffset + field->offset;
 
-                const Il2CppType* type = Type::GetUnderlyingType(field->type);
-
-                if (type->byref)
+                if (currentClass->has_inline_array)
                 {
-                    ValidateGcFieldOffset(klass, offset);
-                    set_bit(bitmap, offset / sizeof(void*));
-                    maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
-                    continue;
+                    // Every element of the inline array can hold references, not just the first one.
+                    size_t elementSize = il2cpp::metadata::FieldLayout::GetTypeSizeAndAlignment(field->type).size;
+                    int32_t inlineArrayLength = GetInlineArrayLength(currentClass);
+                    for (int32_t element = 0; element < inlineArrayLength; element++)
+                        AddFieldToBitmap(klass, field, offset + element * elementSize, bitmap, maxSetBit, lockPtr);
                 }
-
-                switch (type->type)
+                else
                 {
-                    case IL2CPP_TYPE_I1:
-                    case IL2CPP_TYPE_U1:
-                    case IL2CPP_TYPE_BOOLEAN:
-                    case IL2CPP_TYPE_I2:
-                    case IL2CPP_TYPE_U2:
-                    case IL2CPP_TYPE_CHAR:
-                    case IL2CPP_TYPE_I4:
-                    case IL2CPP_TYPE_U4:
-                    case IL2CPP_TYPE_I8:
-                    case IL2CPP_TYPE_U8:
-                    case IL2CPP_TYPE_I:
-                    case IL2CPP_TYPE_U:
-                    case IL2CPP_TYPE_R4:
-                    case IL2CPP_TYPE_R8:
-                    case IL2CPP_TYPE_PTR:
-                    case IL2CPP_TYPE_FNPTR:
-                        break;
-                    case IL2CPP_TYPE_STRING:
-                    case IL2CPP_TYPE_SZARRAY:
-                    case IL2CPP_TYPE_CLASS:
-                    case IL2CPP_TYPE_OBJECT:
-                    case IL2CPP_TYPE_ARRAY:
-                    case IL2CPP_TYPE_VAR:
-                    case IL2CPP_TYPE_MVAR:
-                    case IL2CPP_TYPE_BYREF:
-                        ValidateGcFieldOffset(klass, offset);
-                        set_bit(bitmap, offset / sizeof(void*));
-                        maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
-                        break;
-                    case IL2CPP_TYPE_GENERICINST:
-                        if (!Type::IsValueType(type))
-                        {
-                            ValidateGcFieldOffset(klass, offset);
-                            set_bit(bitmap, offset / sizeof(void*));
-                            maxSetBit = std::max(maxSetBit, offset / sizeof(void*));
-                            break;
-                        }
-                        else
-                        {
-                            /* fall through */
-                        }
-                    case IL2CPP_TYPE_VALUETYPE:
-                    {
-                        Il2CppClass* fieldClass = Class::FromIl2CppType(field->type);
-
-                        if (lockPtr == NULL)
-                            Class::SetupFields(fieldClass);
-                        else
-                            SetupFieldsLocked(fieldClass, *lockPtr);
-
-                        if (fieldClass->has_references)
-                            GetBitmapNoInit(fieldClass, bitmap, maxSetBit, offset - sizeof(Il2CppObject) /* nested field offset includes padding for boxed structure. Remove for struct fields */, lockPtr);
-                        break;
-                    }
-                    default:
-                        IL2CPP_NOT_IMPLEMENTED(Class::GetClassBitmap);
-                        break;
+                    AddFieldToBitmap(klass, field, offset, bitmap, maxSetBit, lockPtr);
                 }
             }
 
@@ -2356,6 +2575,23 @@ namespace vm
 
             klass = Image::FromTypeNameParseInfo(image, info, searchFlags & kTypeSearchFlagIgnoreCase);
 
+            if (!klass && !dontUseExecutingImage)
+            {
+                const Il2CppImage* constructingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentConstructingCustomAttribute();
+                if (constructingImage && constructingImage != image)
+                {
+                    klass = Image::FromTypeNameParseInfo(constructingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
+                }
+                if (!klass)
+                {
+                    const Il2CppImage* executingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentExecutingImage();
+                    if (executingImage && executingImage != image && executingImage != constructingImage)
+                    {
+                        klass = Image::FromTypeNameParseInfo(executingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
+                    }
+                }
+            }
+
             // First, try mscorlib
             if (klass == NULL && image != Image::GetCorlib())
                 klass = Image::FromTypeNameParseInfo(Image::GetCorlib(), info, searchFlags & kTypeSearchFlagIgnoreCase);
@@ -2456,7 +2692,7 @@ namespace vm
 
     static bool is_generic_argument(Il2CppType* type)
     {
-        return type->type == IL2CPP_TYPE_VAR || type->type == IL2CPP_TYPE_VAR;
+        return type->type == IL2CPP_TYPE_VAR || type->type == IL2CPP_TYPE_MVAR;
     }
 
     Il2CppClass* Class::GenericParamGetBaseType(Il2CppClass* klass)
@@ -2528,7 +2764,14 @@ namespace vm
 
             monoParam->constraints[constraintsCount] = NULL;
 
-            il2cpp::vm::Reflection::SetMonoGenericParameterInfo(parameterHandle, monoParam);
+            MonoGenericParameterInfo* cached = (MonoGenericParameterInfo*)il2cpp::vm::Reflection::SetMonoGenericParameterInfo(parameterHandle, monoParam);
+            if (cached != monoParam)
+            {
+                // Another thread cached info for this parameter first.
+                IL2CPP_FREE(monoParam->constraints);
+                IL2CPP_FREE(monoParam);
+                monoParam = cached;
+            }
         }
 
         return monoParam;

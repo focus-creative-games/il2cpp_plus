@@ -1,10 +1,13 @@
 #pragma once
 
+#include <utility>
+#include "il2cpp-api-types.h"
+
 struct Il2CppGuid;
 struct Il2CppIUnknown;
 struct Il2CppObject;
 struct Il2CppThread;
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
 struct Il2CppInternalThread;
 #endif
 
@@ -38,7 +41,7 @@ namespace gc
         static int32_t GetGeneration(void* addr);
         static void InitializeFinalizer();
         static bool IsFinalizerThread(Il2CppThread* thread);
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
         static bool IsFinalizerInternalThread(Il2CppInternalThread* thread);
 #endif
         static void UninitializeFinalizers();
@@ -106,6 +109,12 @@ namespace gc
 
         static void RegisterRoot(char *start, size_t size);
         static void UnregisterRoot(char* start);
+
+        // {{hybridclr
+        typedef std::pair<void*, size_t> (*GetDynamicRootDataProc)(void* root);
+        static void RegisterDynamicRoot(void* root, GetDynamicRootDataProc getRootDataFunc);
+        static void UnregisterDynamicRoot(void* root);
+        // }}hybridclr
 
         static void SetSkipThread(bool skip);
 

@@ -1,8 +1,8 @@
 #include "il2cpp-config.h"
 #include "icalls/mscorlib/System/AppDomain.h"
 
-#include "gc/Allocator.h"
 #include "gc/GarbageCollector.h"
+#include "gc/GCTrackedVector.h"
 #include "gc/WriteBarrier.h"
 #include "os/Mutex.h"
 #include "utils/StringUtils.h"
@@ -26,6 +26,8 @@
 #include "il2cpp-class-internals.h"
 #include "il2cpp-object-internals.h"
 #include "il2cpp-api.h"
+
+#include "hybridclr/interop/HybridClrApi.h"
 
 #include <map>
 #include <string>
@@ -96,7 +98,7 @@ namespace System
     }
 
     baselib::ReentrantLock s_DomainDataMutex;
-    typedef std::vector<std::pair<UTF16String, Il2CppObject*>, il2cpp::gc::Allocator<std::pair<UTF16String, Il2CppObject*> > > DomainDataStorage;
+    typedef il2cpp::gc::GCTrackedVector<std::pair<UTF16String, Il2CppObject*> > DomainDataStorage;
     DomainDataStorage* s_DomainData;
 
     static inline void InitializeDomainData()
@@ -173,9 +175,9 @@ namespace System
 
     Il2CppObject* AppDomain::LoadAssemblyRaw(Il2CppObject* thisPtr, Il2CppArray* rawAssembly, Il2CppArray* rawSymbolStore, Il2CppObject* securityEvidence, bool refonly)
     {
-        NOT_SUPPORTED_IL2CPP(AppDomain::LoadAssemblyRaw, "This icall is not supported by il2cpp.");
-
-        return 0;
+        //NOT_SUPPORTED_IL2CPP(AppDomain::LoadAssemblyRaw, "This icall is not supported by il2cpp.");
+        const Il2CppAssembly* assembly = hybridclr::interop::HybridClrApi::LoadAssemblyFromBytes(rawAssembly, rawSymbolStore);
+        return (Il2CppObject*)vm::Reflection::GetAssemblyObject(assembly);
     }
 
     Il2CppArray* AppDomain::GetAssemblies(Il2CppObject* thisPtr, bool refOnly)

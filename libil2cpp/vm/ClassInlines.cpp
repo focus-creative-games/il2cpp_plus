@@ -1,6 +1,7 @@
 #include "ClassInlines.h"
 #include "vm/Class.h"
 #include "vm/Exception.h"
+#include "vm/IDynamicInterfaceCastable.h"
 #include "vm/Method.h"
 #include "vm/RCW.h"
 #include "vm/Runtime.h"
@@ -21,14 +22,31 @@ namespace vm
         return klass;
     }
 
-    const MethodInfo* ClassInlines::InitRgctxFromCodegenSlow(const MethodInfo* method)
+    const Il2CppRGCTXData* ClassInlines::InitMethodRgctxFromCodegenSlow(const MethodInfo* method)
     {
         Il2CppException* exc = NULL;
-        il2cpp::metadata::GenericMethod::InflateRGCTX(method, &exc);
+        if (method->genericMethod->context.method_inst)
+        {
+            il2cpp::metadata::GenericMethod::InflateRGCTX(method, &exc);
+        }
+        else
+        {
+            IL2CPP_ASSERT(method->klass->generic_class);
+            // Class initialization sets up the class rgctx this method shares. If it failed, the rgctx
+            // may never be set, so raise the initialization error rather than return NULL.
+            ClassInlines::InitFromCodegenSlow(method->klass);
+        }
+
         if (exc)
             il2cpp::vm::Exception::Raise(exc);
 
-        return method;
+        return method->rgctx_data;
+    }
+
+    const Il2CppRGCTXData* ClassInlines::InitClassRgctxFromCodegenSlow(const MethodInfo* method)
+    {
+        ClassInlines::InitFromCodegenSlow(method->klass);
+        return method->klass->rgctx_data;
     }
 
     NORETURN static void RaiseExceptionForNotFoundInterface(const Il2CppClass* klass, const Il2CppClass* itf, Il2CppMethodSlot slot)
@@ -56,7 +74,7 @@ namespace vm
         {
             for (uint16_t i = 0; i < klass->interface_offsets_count; ++i)
             {
-                const Il2CppRuntimeInterfaceOffsetPair* pair = klass->interfaceOffsets + i;
+                const Il2CppRuntimeInterfaceData* pair = klass->interfaces + i;
                 if (Class::IsGenericClassAssignableFromVariance(itf, pair->interfaceType, klass))
                 {
                     IL2CPP_ASSERT(pair->offset + slot < klass->vtable_count);
@@ -80,13 +98,14 @@ namespace vm
 
     const VirtualInvokeData& ClassInlines::GetInterfaceInvokeDataFromVTableSlowPath(Il2CppObject* obj, const Il2CppClass* itf, Il2CppMethodSlot slot)
     {
-        const Il2CppClass* klass = obj->klass;
+        Il2CppClass* klass = obj->klass;
         const VirtualInvokeData* data;
 
         data = GetInterfaceInvokeDataFromVTableSlowPathMaybeNull(klass, itf, slot);
         if (data)
             return *data;
 
+#if IL2CPP_SUPPORTS_COM_INTEROP
         if (klass->is_import_or_windows_runtime)
         {
             Il2CppComObject* rcw = static_cast<Il2CppComObject*>(obj);
@@ -103,6 +122,12 @@ namespace vm
                 }
             }
         }
+#endif
+
+#if MONO_NET_BCL
+        if (IDynamicInterfaceCastable::IsDynamicallyCastable(klass))
+            return IDynamicInterfaceCastable::GetInvokeData(obj, itf, slot);
+#endif
 
         RaiseExceptionForNotFoundInterface(klass, itf, slot);
         IL2CPP_UNREACHABLE;

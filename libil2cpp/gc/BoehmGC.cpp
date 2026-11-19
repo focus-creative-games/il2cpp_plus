@@ -38,6 +38,9 @@ typedef Il2CppHashMap<char*, char*, il2cpp::utils::PassThroughHash<char*> > Root
 static RootMap s_Roots;
 static void push_other_roots(void);
 
+typedef Il2CppHashMap<void*, il2cpp::gc::GarbageCollector::GetDynamicRootDataProc, il2cpp::utils::PassThroughHash<void*> > DynamicRootMap;
+static DynamicRootMap s_DynamicRoots;
+
 typedef struct ephemeron_node ephemeron_node;
 static ephemeron_node* ephemeron_list;
 
@@ -637,10 +640,54 @@ push_other_roots(void)
     if (push_roots_proc_index)
         GC_push_proc(GC_MAKE_PROC(push_roots_proc_index, 0), NULL);
 
+    for (auto dynamicRootEntry : s_DynamicRoots)
+    {
+        std::pair<void*, size_t> dynamicRootData = dynamicRootEntry.second(dynamicRootEntry.first);
+        if (dynamicRootData.first)
+        {
+            GC_push_all(dynamicRootData.first, (char*)dynamicRootData.first + dynamicRootData.second);
+        }
+    }
+
     GC_push_all(&ephemeron_list, &ephemeron_list + 1);
     if (default_push_other_roots)
         default_push_other_roots();
 }
+
+// {{hybridclr
+struct DynamicRootData
+{
+    void* root;
+    il2cpp::gc::GarbageCollector::GetDynamicRootDataProc getRootDataFunc;
+};
+
+static void* register_dynamic_root(void* arg)
+{
+    DynamicRootData* rootData = (DynamicRootData*)arg;
+    IL2CPP_ASSERT(s_DynamicRoots.find(rootData->root) == s_DynamicRoots.end());
+    s_DynamicRoots.add(rootData->root, rootData->getRootDataFunc);
+    
+    return NULL;
+}
+
+static void* deregister_dynamic_root(void* arg)
+{
+    IL2CPP_ASSERT(s_DynamicRoots.find(arg) != s_DynamicRoots.end());
+    s_DynamicRoots.erase(arg);
+    return NULL;
+}
+
+void il2cpp::gc::GarbageCollector::RegisterDynamicRoot(void* root, GetDynamicRootDataProc getRootDataFunc)
+{
+    DynamicRootData rootData = {root, getRootDataFunc};
+    GC_call_with_alloc_lock(register_dynamic_root, &rootData);
+}
+
+void il2cpp::gc::GarbageCollector::UnregisterDynamicRoot(void* root)
+{
+    GC_call_with_alloc_lock(deregister_dynamic_root, root);
+}
+// }}hybridclr
 
 struct ephemeron_node
 {

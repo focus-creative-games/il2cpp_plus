@@ -29,10 +29,29 @@ namespace il2cpp
 {
 namespace vm
 {
-    struct RGCTXCollection
+    class RGCTXCollection
     {
+    public:
+        RGCTXCollection() : items(nullptr), count(0) {}
+
+        int32_t Count() const { return count; }
+
+        Il2CppRGCTXDefinition Get(int32_t index) const
+        {
+            const char* ptr = items + index * kStride;
+            Il2CppRGCTXDefinition def;
+            def.type = static_cast<Il2CppRGCTXDataType>(*reinterpret_cast<const uint8_t*>(ptr));
+            memcpy(&def.data, ptr + 1, sizeof(def.data));
+            return def;
+        }
+
+    private:
+        static const int32_t kStride = 5; // 1 byte type + 4 bytes data
+        const char* items;
         int32_t count;
-        const Il2CppRGCTXDefinition* items;
+
+        RGCTXCollection(const char* items, int32_t count) : items(items), count(count) {}
+        friend class GlobalMetadata;
     };
 
     typedef struct Il2CppGenericMethodPointers
@@ -60,7 +79,7 @@ namespace vm
     typedef Il2CppHashMap<const char*, Il2CppClass*, il2cpp::utils::StringUtils::StringHasher<const char*>, il2cpp::utils::VmStringUtils::CaseSensitiveComparer> WindowsRuntimeTypeNameToClassMap;
     typedef Il2CppHashMap<const Il2CppClass*, const char*, il2cpp::utils::PointerHash<Il2CppClass> > ClassToWindowsRuntimeTypeNameMap;
     typedef Il2CppHashMap<il2cpp::metadata::Il2CppSignature, int32_t, il2cpp::metadata::Il2CppSignatureHash, il2cpp::metadata::Il2CppSignatureCompare> Il2CppUnresolvedSignatureMap;
-    typedef Il2CppHashMap<il2cpp::metadata::Il2CppMethodSpecOrGenericMethod, const Il2CppGenericMethodIndices*, il2cpp::metadata::Il2CppMethodSpecOrGenericMethodHash, il2cpp::metadata::Il2CppMethodSpecOrGenericMethodCompare> Il2CppMethodTableMap;
+    typedef Il2CppHashMap<il2cpp::metadata::Il2CppMethodSpecOrGenericMethod, Il2CppGenericMethodIndices, il2cpp::metadata::Il2CppMethodSpecOrGenericMethodHash, il2cpp::metadata::Il2CppMethodSpecOrGenericMethodCompare> Il2CppMethodTableMap;
 
     class LIBIL2CPP_CODEGEN_API MetadataCache
     {
@@ -75,8 +94,13 @@ namespace vm
         static void ReleaseMetadataLocks();
         static void Clear();
 
+        // Walks every method that currently has a MethodInfo — definitions then generic
+        // instantiations — invoking callback for each (e.g. code-coverage reset).
+        static void WalkAllMethods(MethodWalkCallback callback, void* context);
+
         static void ExecuteEagerStaticClassConstructors();
         static void ExecuteModuleInitializers();
+        static void InitAlwaysInitMetadataUsages();
 
         static Il2CppClass* GetGenericInstanceType(Il2CppClass* genericTypeDefinition, const Il2CppType** genericArgumentTypes, uint32_t genericArgumentCount);
         static const MethodInfo* GetGenericInstanceMethod(const MethodInfo* genericMethodDefinition, const Il2CppType** genericArgumentTypes, uint32_t genericArgumentCount);
@@ -99,7 +123,8 @@ namespace vm
 
         static const Il2CppType* GetTypeFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
         static Il2CppGenericMethod GetGenericMethodFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
-        static std::pair<const Il2CppType*, const MethodInfo*> GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
+        static std::pair<const Il2CppType*, const MethodInfo*> GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxMethodDef);
+        static std::pair<const Il2CppType*, FieldIndex> GetFieldInfoFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxFieldDef);
 
         static void InitializeAllMethodMetadata();
         static void* InitializeRuntimeMetadata(uintptr_t* metadataPointer);
@@ -135,7 +160,8 @@ namespace vm
         static const uint8_t* GetFieldDefaultValue(const FieldInfo* field, const Il2CppType** type);
         static const uint8_t* GetParameterDefaultValue(const MethodInfo* method, int32_t parameterPosition, const Il2CppType** type, bool* isExplicitlySetNullDefaultValue);
         static int GetFieldMarshaledSizeForField(const FieldInfo* field);
-        static int32_t GetInlineArrayLengthForType(const Il2CppType* field);
+        static int32_t GetInlineArrayLengthForType(const Il2CppType* type);
+        static int32_t GetExplicitSizeForType(const Il2CppType* type);
         static const MethodInfo* GetMethodInfoFromMethodHandle(Il2CppMetadataMethodDefinitionHandle handle);
 
         // returns the compiler computed field offset for type definition fields
@@ -170,6 +196,7 @@ namespace vm
         static Il2CppMetadataPropertyInfo GetPropertyInfo(const Il2CppClass* klass, TypePropertyIndex index);
         static Il2CppMetadataEventInfo GetEventInfo(const Il2CppClass* klass, TypeEventIndex index);
         static uint32_t GetReturnParameterToken(Il2CppMetadataMethodDefinitionHandle handle);
+        static uint32_t GetParameterToken(const Il2CppClass* klass, Il2CppMetadataMethodDefinitionHandle handle, MethodParameterIndex paramIndex);
 
         static void MakeGenericArgType(Il2CppMetadataGenericContainerHandle containerHandle, Il2CppMetadataGenericParameterHandle paramHandle, Il2CppType* arg);
         static uint16_t GetGenericContainerCount(Il2CppMetadataGenericContainerHandle handle);

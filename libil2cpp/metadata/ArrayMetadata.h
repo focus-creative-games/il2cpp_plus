@@ -21,10 +21,12 @@ namespace metadata
         static void ReleaseMetadataLocks();
 
         // called as part of Class::Init with lock held
-        static Il2CppClass** CreateArrayInterfacesLocked(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock);
+        static Il2CppRuntimeInterfaceData* CreateArrayInterfacesLocked(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock);
         static void SetupArrayVTable(Il2CppClass* klass, const il2cpp::os::FastAutoLock& lock);
 
         static void Clear();
+        
+        static const MethodInfo* GetGenericArrayMethod(const char* name);
 
         /* From ECMA-335, I.8.7 Assignment compatibility:
 

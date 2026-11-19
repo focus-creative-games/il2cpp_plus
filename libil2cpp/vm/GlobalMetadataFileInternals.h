@@ -37,7 +37,6 @@ enum Il2CppMetadataUsage
 {
     kIl2CppMetadataUsageInvalid,
     kIl2CppMetadataUsageTypeInfo,
-    kIl2CppMetadataUsageIl2CppType,
     kIl2CppMetadataUsageMethodDef,
     kIl2CppMetadataUsageFieldInfo,
     kIl2CppMetadataUsageStringLiteral,
@@ -118,15 +117,20 @@ typedef struct Il2CppTypeDefinition
     // 13-16 - One of nine possible PackingSize values (0, 1, 2, 4, 8, 16, 32, 64, or 128) - the specified packing size (even for explicit layouts)
     // 17 - IsByRefLike (e.g. reg struct)
     // 18 - HasInlineArray
+    // 19 - HasIDynamicInterfaceCastable
+    // 20 - HasGeneratedMethods (type has IL2CPP-injected methods)
     uint32_t bitfield;
+
+    // Decoded metadata used by HybridCLR. These fields are absent from global-metadata.dat.
+    TypeIndex elementTypeIndex;
     uint32_t token;
 } Il2CppTypeDefinition;
 
-typedef struct Il2CppInlineArrayLength
+typedef struct Il2CppTypeIndexAndLength
 {
     TypeIndex typeIndex;
     int32_t length;
-} Il2CppInlineArrayLength;
+} Il2CppTypeIndexAndLength;
 
 typedef struct Il2CppFieldDefinition
 {
@@ -158,8 +162,8 @@ typedef struct Il2CppFieldRef
 typedef struct Il2CppParameterDefinition
 {
     StringIndex nameIndex;
-    uint32_t token;
     TypeIndex typeIndex;
+    uint32_t token;
 } Il2CppParameterDefinition;
 
 typedef struct Il2CppParameterDefaultValue
@@ -173,16 +177,32 @@ typedef struct Il2CppMethodDefinition
 {
     StringIndex nameIndex;
     TypeDefinitionIndex declaringType;
-    TypeIndex returnType;
-    uint32_t returnParameterToken;
     ParameterIndex parameterStart;
     GenericContainerIndex genericContainerIndex;
-    uint32_t token;
     uint16_t flags;
     uint16_t iflags;
     uint16_t slot;
+    int32_t methodSigOffset;
+    TypeIndex returnType;
+    uint32_t token;
+    uint32_t returnParameterToken;
     uint16_t parameterCount;
 } Il2CppMethodDefinition;
+
+// One entry per IL2CPP-generated method, in global method-table order.
+// Indexed via: generatedMethodTokens[imageMetadata.generatedMethodFlatIndexBase + globalMethodIndex]
+typedef struct Il2CppGeneratedMethodToken
+{
+    uint32_t token; // actual metadata token for this generated method
+} Il2CppGeneratedMethodToken;
+
+// One entry per type that has IL2CPP-generated methods, sorted by typeIndex for binary search.
+typedef struct Il2CppGeneratedMethodTypeInfo
+{
+    TypeDefinitionIndex typeIndex;     // which type has generated methods
+    MethodIndex generatedMethodStart;  // global index of first generated method for this type
+    uint32_t generatedMethodCount;     // number of generated methods for this type
+} Il2CppGeneratedMethodTypeInfo;
 
 typedef struct Il2CppEventDefinition
 {
@@ -239,6 +259,19 @@ typedef struct Il2CppImageDefinition
 
     CustomAttributeIndex customAttributeStart;
     uint32_t customAttributeCount;
+
+    uint32_t invokerIndicesStart;
+    uint32_t rgctxRangesStart;
+    uint32_t rgctxRangesCount;
+    uint32_t staticConstructorStart;
+    uint32_t staticConstructorCount;
+
+    // Global index of this image's first field/property/event/method. Used to reconstruct the
+    // corresponding metadata tokens, which are not stored per-member.
+    FieldIndex fieldStart;
+    PropertyIndex propertyStart;
+    EventIndex eventStart;
+    MethodIndex methodStart;
 } Il2CppImageDefinition;
 
 typedef struct Il2CppAssemblyDefinition
@@ -309,6 +342,7 @@ typedef struct Il2CppGlobalMetadataHeader
     Il2CppSectionMetadata strings; // string data for metadata
     Il2CppSectionMetadata events; // Il2CppEventDefinition
     Il2CppSectionMetadata properties; // Il2CppPropertyDefinition
+    Il2CppSectionMetadata methodSigs; // method type signatures blob (returnTypeIndex + compressedParamCount + paramTypeIndex[])
     Il2CppSectionMetadata methods; // Il2CppMethodDefinition
     Il2CppSectionMetadata parameterDefaultValues; // Il2CppParameterDefaultValue
     Il2CppSectionMetadata fieldDefaultValues; // Il2CppFieldDefaultValue
@@ -324,7 +358,8 @@ typedef struct Il2CppGlobalMetadataHeader
     Il2CppSectionMetadata vtableMethods; // EncodedMethodIndex
     Il2CppSectionMetadata interfaceOffsets; // Il2CppInterfaceOffsetPair
     Il2CppSectionMetadata typeDefinitions; // Il2CppTypeDefinition
-    Il2CppSectionMetadata typeInlineArrays; // Il2CppInlineArrayLength
+    Il2CppSectionMetadata typeInlineArrays; // Il2CppTypeIndexAndLength
+    Il2CppSectionMetadata typeExplicitSizes; // Il2CppTypeIndexAndLength
     Il2CppSectionMetadata images; // Il2CppImageDefinition
     Il2CppSectionMetadata assemblies; // Il2CppAssemblyDefinition
     Il2CppSectionMetadata fieldRefs; // Il2CppFieldRef
@@ -336,5 +371,16 @@ typedef struct Il2CppGlobalMetadataHeader
     Il2CppSectionMetadata windowsRuntimeTypeNames; // Il2CppWindowsRuntimeTypeNamePair
     Il2CppSectionMetadata windowsRuntimeStrings; // const char*
     Il2CppSectionMetadata exportedTypeDefinitions; // TypeDefinitionIndex
+    Il2CppSectionMetadata methodSpecsOnGenericType; // Il2CppMethodSpecOnGenericType
+    Il2CppSectionMetadata genericMethodSpecsOnType; // Il2CppGenericMethodSpecOnType
+    Il2CppSectionMetadata methodSpecs; // Il2CppMethodSpec
+    Il2CppSectionMetadata genericMethodFunctionsDefinitions; // Il2CppGenericMethodFunctionsDefinitions
+    Il2CppSectionMetadata genericMethodFunctionsDefinitionsWithAdjustor; // Il2CppGenericMethodFunctionsDefinitionsWithAdjustor
+    Il2CppSectionMetadata invokerIndices; // InvokerTableIndex per method, per image, in image order
+    Il2CppSectionMetadata rgctxRanges; // Il2CppTokenRangePair (token + global start + length), per image in image order
+    Il2CppSectionMetadata rgctxValues; // Il2CppRGCTXDefinition (int32 type + int32 data)
+    Il2CppSectionMetadata staticConstructorTypeIndices; // TypeDefinitionIndex per eager-init type, per image in image order
+    Il2CppSectionMetadata generatedMethodTypeInfos; // Il2CppGeneratedMethodTypeInfo, one per type with generated methods, sorted by typeIndex
+    Il2CppSectionMetadata generatedMethodTokens;   // Il2CppGeneratedMethodToken, one per generated method in global method-table order
 } Il2CppGlobalMetadataHeader;
 #pragma pack(pop, p1)

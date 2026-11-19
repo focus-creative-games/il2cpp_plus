@@ -73,7 +73,7 @@ namespace vm
         static Il2CppException* GetSystemException();
         static Il2CppException* GetNotSupportedException(const char* msg);
         static Il2CppException* GetArrayTypeMismatchException();
-        static Il2CppException* GetTypeLoadException(const char* msg);
+        static Il2CppException* GetTypeLoadException(const char* msg, const char* typeName = NULL);
         static Il2CppException* GetEntryPointNotFoundException(const char* msg);
         static Il2CppException* GetAmbiguousImplementationException(const char* msg);
         static Il2CppException* GetDllNotFoundException(const char* msg);

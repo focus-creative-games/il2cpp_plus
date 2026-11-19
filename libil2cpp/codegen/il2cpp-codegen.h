@@ -8,8 +8,11 @@
 #include "il2cpp-object-internals.h"
 #include "il2cpp-pinvoke-support.h"
 #include "il2cpp-tabledefs.h"
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
 #include "icalls/mscorlib/System.Threading/Interlocked.h"
+#endif
+#if IL2CPP_CODE_COVERAGE
+#include "os/Atomic.h"
 #endif
 #include "vm-utils/VmThreadUtils.h"
 #include "vm-utils/Debugger.h"
@@ -17,6 +20,7 @@
 
 #include "vm/Array.h"
 #include "vm/ClassInlines.h"
+#include "vm/GenericClass.h"
 #include "vm/ObjectInlines.h"
 #include "vm/ScopedThreadAttacher.h"
 #include "vm/Il2CppHStringReference.h"
@@ -31,7 +35,7 @@
 #include <limits>
 #include <type_traits>
 
-#if IL2CPP_USE_SSE2_FP_CASTS
+#if IL2CPP_ENABLE_SSE2_FP_CASTS
 #include "xmmintrin.h"
 #endif
 
@@ -56,14 +60,22 @@ typedef Il2CppStringBuilder RuntimeStringBuilder;
 template<typename T>
 using no_infer = typename std::common_type<T>::type;
 
+// The smaller of a native alignment and a #pragma pack size, for an alignas in a generated type definition.
+constexpr size_t il2cpp_codegen_min_alignment(size_t alignment, size_t packingSize)
+{
+    return alignment < packingSize ? alignment : packingSize;
+}
+
 #if IL2CPP_ENABLE_WRITE_BARRIERS
 void Il2CppCodeGenWriteBarrier(void** targetAddress, void* object);
 void Il2CppCodeGenWriteBarrierForType(const Il2CppType* type, void** targetAddress, void* object);
 void Il2CppCodeGenWriteBarrierForClass(Il2CppClass* klass, void** targetAddress, void* object);
+void Il2CppCodeGenWriteBarrierForField(FieldInfo* field, void** targetAddress, void* object);
 #else
 inline void Il2CppCodeGenWriteBarrier(void** targetAddress, void* object) {}
 inline void Il2CppCodeGenWriteBarrierForType(const Il2CppType* type, void** targetAddress, void* object) {}
 inline void Il2CppCodeGenWriteBarrierForClass(Il2CppClass* klass, void** targetAddress, void* object) {}
+inline void Il2CppCodeGenWriteBarrierForField(FieldInfo* field, void** targetAddress, void* object) {}
 #endif
 
 template<typename TD, typename TS>
@@ -150,7 +162,7 @@ inline void il2cpp_codegen_initobj(uintptr_t value, size_t size)
 }
 
 template<typename TOutput, typename TFloat>
-struct ConvFloatingPoint
+struct ConvFloatingPointDefault
 {
     inline static TOutput Conv(TFloat value)
     {
@@ -178,11 +190,16 @@ struct ConvFloatingPoint
     }
 };
 
+#if IL2CPP_ENABLE_SSE2_FP_CASTS
 
-#if IL2CPP_USE_SSE2_FP_CASTS
+template<typename TOutput, typename TFloat>
+struct ConvFloatingPointSse2
+{
+    static TOutput Conv(TFloat value);
+};
 
 template<typename TOutput>
-struct ConvFloatingPoint<TOutput, float>
+struct ConvFloatingPointSse2<TOutput, float>
 {
     inline static TOutput Conv(float value)
     {
@@ -191,16 +208,16 @@ struct ConvFloatingPoint<TOutput, float>
 };
 
 template<typename TOutput>
-struct ConvFloatingPoint<TOutput, double>
+struct ConvFloatingPointSse2<TOutput, double>
 {
-    inline static int32_t Conv(double value)
+    inline static TOutput Conv(double value)
     {
         return (TOutput)_mm_cvttsd_si32(_mm_set_sd(value));
     }
 };
 
 template<>
-struct ConvFloatingPoint<int64_t, float>
+struct ConvFloatingPointSse2<int64_t, float>
 {
     inline static int64_t Conv(float value)
     {
@@ -209,7 +226,7 @@ struct ConvFloatingPoint<int64_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<uint64_t, float>
+struct ConvFloatingPointSse2<uint64_t, float>
 {
     inline static uint64_t Conv(float value)
     {
@@ -218,7 +235,7 @@ struct ConvFloatingPoint<uint64_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<uint32_t, float>
+struct ConvFloatingPointSse2<uint32_t, float>
 {
     inline static uint32_t Conv(float value)
     {
@@ -227,7 +244,7 @@ struct ConvFloatingPoint<uint32_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<int64_t, double>
+struct ConvFloatingPointSse2<int64_t, double>
 {
     inline static int64_t Conv(double value)
     {
@@ -236,7 +253,7 @@ struct ConvFloatingPoint<int64_t, double>
 };
 
 template<>
-struct ConvFloatingPoint<uint64_t, double>
+struct ConvFloatingPointSse2<uint64_t, double>
 {
     inline static uint64_t Conv(double value)
     {
@@ -245,7 +262,7 @@ struct ConvFloatingPoint<uint64_t, double>
 };
 
 template<>
-struct ConvFloatingPoint<uint32_t, double>
+struct ConvFloatingPointSse2<uint32_t, double>
 {
     inline static uint32_t Conv(double value)
     {
@@ -253,12 +270,18 @@ struct ConvFloatingPoint<uint32_t, double>
     }
 };
 
-#endif // IL2CPP_USE_SSE2_FP_CASTS
+#endif // IL2CPP_ENABLE_SSE2_FP_CASTS
 
 #if IL2CPP_USE_SATURATING_FP_CAST_INTRINSICS
 
+template<typename TOutput, typename TFloat>
+struct ConvFloatingPointSat
+{
+    static TOutput Conv(TFloat value);
+};
+
 template<typename TOutput>
-struct ConvFloatingPoint<TOutput, float>
+struct ConvFloatingPointSat<TOutput, float>
 {
     inline static TOutput Conv(float value)
     {
@@ -267,7 +290,7 @@ struct ConvFloatingPoint<TOutput, float>
 };
 
 template<typename TOutput>
-struct ConvFloatingPoint<TOutput, double>
+struct ConvFloatingPointSat<TOutput, double>
 {
     inline static TOutput Conv(double value)
     {
@@ -276,7 +299,7 @@ struct ConvFloatingPoint<TOutput, double>
 };
 
 template<>
-struct ConvFloatingPoint<uint32_t, float>
+struct ConvFloatingPointSat<uint32_t, float>
 {
     inline static uint32_t Conv(float value)
     {
@@ -285,7 +308,7 @@ struct ConvFloatingPoint<uint32_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<uint32_t, double>
+struct ConvFloatingPointSat<uint32_t, double>
 {
     inline static uint32_t Conv(double value)
     {
@@ -294,7 +317,7 @@ struct ConvFloatingPoint<uint32_t, double>
 };
 
 template<>
-struct ConvFloatingPoint<int64_t, float>
+struct ConvFloatingPointSat<int64_t, float>
 {
     inline static int64_t Conv(float value)
     {
@@ -303,7 +326,7 @@ struct ConvFloatingPoint<int64_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<int64_t, double>
+struct ConvFloatingPointSat<int64_t, double>
 {
     inline static int64_t Conv(double value)
     {
@@ -312,7 +335,7 @@ struct ConvFloatingPoint<int64_t, double>
 };
 
 template<>
-struct ConvFloatingPoint<uint64_t, float>
+struct ConvFloatingPointSat<uint64_t, float>
 {
     inline static uint64_t Conv(float value)
     {
@@ -321,7 +344,7 @@ struct ConvFloatingPoint<uint64_t, float>
 };
 
 template<>
-struct ConvFloatingPoint<uint64_t, double>
+struct ConvFloatingPointSat<uint64_t, double>
 {
     inline static uint64_t Conv(double value)
     {
@@ -330,6 +353,31 @@ struct ConvFloatingPoint<uint64_t, double>
 };
 
 #endif // IL2CPP_USE_SATURATING_FP_CAST_INTRINSICS
+
+#if IL2CPP_USE_SSE2_FP_CASTS
+template<typename TOutput, typename TFloat>
+using ConvFloatingPoint = ConvFloatingPointSse2<TOutput, TFloat>;
+#elif IL2CPP_USE_SATURATING_FP_CAST_INTRINSICS
+template<typename TOutput, typename TFloat>
+using ConvFloatingPoint = ConvFloatingPointSat<TOutput, TFloat>;
+#else
+template<typename TOutput, typename TFloat>
+using ConvFloatingPoint = ConvFloatingPointDefault<TOutput, TFloat>;
+#endif
+
+template<typename TOutput, typename TFloat>
+struct ConvFloatingPointNative
+{
+    inline static TOutput Conv(TFloat value)
+    {
+#if IL2CPP_ENABLE_SSE2_FP_CASTS
+        return ConvFloatingPointSse2<TOutput, TFloat>::Conv(value);
+#else
+        return ConvFloatingPointDefault<TOutput, TFloat>::Conv(value);
+#endif
+    }
+};
+
 
 template<bool, class T, class U>
 struct pick_first;
@@ -717,6 +765,7 @@ inline RuntimeClass* il2cpp_codegen_object_class(RuntimeObject* obj)
 // OpCode.IsInst
 
 RuntimeObject* IsInst(RuntimeObject *obj, RuntimeClass* targetType);
+RuntimeObject* CastClassIsInst(RuntimeObject *obj, RuntimeClass* targetType);
 
 inline RuntimeObject* IsInstSealed(RuntimeObject *obj, RuntimeClass* targetType)
 {
@@ -753,7 +802,7 @@ inline RuntimeObject* Castclass(RuntimeObject *obj, RuntimeClass* targetType)
     if (!obj)
         return NULL;
 
-    RuntimeObject* result = IsInst(obj, targetType);
+    RuntimeObject* result = CastClassIsInst(obj, targetType);
     if (result)
         return result;
 
@@ -987,6 +1036,30 @@ inline RuntimeClass* InitializedTypeInfo(RuntimeClass* klass)
     return il2cpp::vm::ClassInlines::InitFromCodegen(klass);
 }
 
+inline const Il2CppRGCTXData* il2cpp_codegen_method_rgctx(const MethodInfo* method)
+{
+    const Il2CppRGCTXData* rgctx_data = il2cpp::os::Atomic::LoadPointerRelaxed(&method->rgctx_data);
+    IL2CPP_ASSERT(rgctx_data != NULL);
+    return rgctx_data;
+}
+
+inline const Il2CppRGCTXData* il2cpp_codegen_initialized_method_rgctx(const MethodInfo* method)
+{
+    return il2cpp::vm::ClassInlines::InitMethodRgctxFromCodegen(method);
+}
+
+inline const Il2CppRGCTXData* il2cpp_codegen_class_rgctx(const MethodInfo* method)
+{
+    const Il2CppRGCTXData* rgctx_data = il2cpp::os::Atomic::LoadPointerRelaxed(&method->klass->rgctx_data);
+    IL2CPP_ASSERT(rgctx_data != NULL);
+    return rgctx_data;
+}
+
+inline const Il2CppRGCTXData* il2cpp_codegen_initialized_class_rgctx(const MethodInfo* method)
+{
+    return il2cpp::vm::ClassInlines::InitClassRgctxFromCodegen(method);
+}
+
 RuntimeClass* il2cpp_codegen_class_from_type_internal(const RuntimeType* type);
 
 inline RuntimeClass* il2cpp_codegen_class_from_type(const RuntimeType *type)
@@ -997,22 +1070,6 @@ inline RuntimeClass* il2cpp_codegen_class_from_type(const RuntimeType *type)
 inline const RuntimeType* il2cpp_codegen_type_from_class(RuntimeClass *klass)
 {
     return &klass->byval_arg;
-}
-
-void* InterlockedExchangeImplRef(void** location, void* value);
-
-void* InterlockedCompareExchangeImpl(void** location, void* value, void* comparand);
-
-template<typename T>
-inline T InterlockedCompareExchangeImpl(T* location, T value, T comparand)
-{
-    return (T)InterlockedCompareExchangeImpl((void**)location, value, comparand);
-}
-
-template<typename T>
-inline T InterlockedExchangeImpl(T* location, T value)
-{
-    return (T)InterlockedExchangeImplRef((void**)location, value);
 }
 
 void il2cpp_codegen_memory_barrier();
@@ -1218,12 +1275,12 @@ inline void il2cpp_codegen_runtime_class_init_inline(RuntimeClass* klass)
 }
 
 // generic sharing
-inline RuntimeClass* il2cpp_rgctx_data(const Il2CppRGCTXData* rgctxVar, int32_t index)
+inline RuntimeClass* il2cpp_rgctx_data_init(const Il2CppRGCTXData* rgctxVar, int32_t index)
 {
     return InitializedTypeInfo(rgctxVar[index].klass);
 }
 
-inline RuntimeClass* il2cpp_rgctx_data_no_init(const Il2CppRGCTXData* rgctxVar, int32_t index)
+inline RuntimeClass* il2cpp_rgctx_data(const Il2CppRGCTXData* rgctxVar, int32_t index)
 {
     return rgctxVar[index].klass;
 }
@@ -1243,15 +1300,22 @@ inline FieldInfo* il2cpp_rgctx_field(RuntimeClass* klass, int32_t index)
     return klass->fields + index;
 }
 
+inline size_t il2cpp_rgctx_offset(const Il2CppRGCTXData* rgctxVar, int32_t index)
+{
+    return rgctxVar[index].offset;
+}
+
 inline bool il2cpp_rgctx_is_initialized(const RuntimeMethod* method)
 {
     IL2CPP_ASSERT(method->is_inflated);
-    return method->rgctx_data != NULL;
+    return il2cpp::os::Atomic::LoadPointerRelaxed(&method->rgctx_data) != NULL;
 }
 
 inline void il2cpp_rgctx_method_init(const RuntimeMethod* method)
 {
-    il2cpp::vm::ClassInlines::InitRgcxFromCodegen(method);
+    // Default interface methods may need their declaring class initialized.
+    il2cpp::vm::ClassInlines::InitFromCodegen(method->klass);
+    il2cpp::vm::ClassInlines::InitMethodRgctxFromCodegen(method);
 }
 
 inline uintptr_t il2cpp_array_calc_byte_offset(RuntimeArray* runtimeArray, il2cpp_array_size_t index)
@@ -1438,12 +1502,14 @@ Il2CppAsyncResult* il2cpp_codegen_delegate_begin_invoke(RuntimeDelegate* delegat
 
 RuntimeObject* il2cpp_codegen_delegate_end_invoke(Il2CppAsyncResult* asyncResult, void **out_args);
 
-void il2cpp_codegen_set_closed_delegate_invoke(RuntimeObject* delegate, RuntimeObject* target, void* methodPtr);
+void il2cpp_codegen_set_closed_delegate_invoke(RuntimeObject* delegate, RuntimeObject* target, void* methodPtr, InvokerMethod invoker);
+
+RuntimeObject* il2cpp_codegen_delegate_get_target(RuntimeObject* delegate);
 
 inline const Il2CppGenericInst* il2cpp_codegen_get_generic_class_inst(RuntimeClass* genericClass)
 {
     IL2CPP_ASSERT(genericClass->generic_class);
-    return genericClass->generic_class->context.class_inst;
+    return il2cpp::vm::GenericClass::GetInstance(genericClass->generic_class);
 }
 
 RuntimeClass* il2cpp_codegen_get_generic_argument(RuntimeClass* klass, uint32_t argNum);
@@ -1459,75 +1525,75 @@ inline void* il2cpp_codegen_static_fields_for(RuntimeClass* klass)
     return klass->static_fields;
 }
 
+#if IL2CPP_DEBUG
 void il2cpp_codegen_assert_field_size(RuntimeField* field, size_t size);
+void il2cpp_codegen_assert_field_offset(RuntimeField* field, size_t fieldOffset);
+#else
+inline void il2cpp_codegen_assert_field_size(RuntimeField* field, size_t size) {}
+inline void il2cpp_codegen_assert_field_offset(RuntimeField* field, size_t fieldOffset) {}
+#endif
 
-void* il2cpp_codegen_get_instance_field_data_pointer(void* instance, RuntimeField* field);
-inline void* il2cpp_codegen_get_instance_field_data_pointer(intptr_t instance, RuntimeField* field)
+inline void* il2cpp_codegen_get_field_data_pointer(void* instance, size_t fieldOffset)
 {
-    return il2cpp_codegen_get_instance_field_data_pointer((void*)instance, field);
+    return (void*)((uint8_t*)instance + fieldOffset);
 }
 
-inline void* il2cpp_codegen_get_instance_field_data_pointer(uintptr_t instance, RuntimeField* field)
+inline void* il2cpp_codegen_get_field_data_pointer(intptr_t instance, size_t fieldOffset)
 {
-    return il2cpp_codegen_get_instance_field_data_pointer((void*)instance, field);
+    return il2cpp_codegen_get_field_data_pointer((void*)instance, fieldOffset);
 }
 
-void il2cpp_codegen_write_instance_field_data(void* instance, RuntimeField* field, void* data, uint32_t size);
-inline void il2cpp_codegen_write_instance_field_data(intptr_t instance, RuntimeField* field, void* data, uint32_t size)
+inline void* il2cpp_codegen_get_field_data_pointer(uintptr_t instance, size_t fieldOffset)
 {
-    il2cpp_codegen_write_instance_field_data((void*)instance, field, data, size);
+    return il2cpp_codegen_get_field_data_pointer((void*)instance, fieldOffset);
 }
 
-inline void il2cpp_codegen_write_instance_field_data(uintptr_t instance, RuntimeField* field, void* data, uint32_t size)
+template<bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(void* instance, RuntimeField* field, size_t fieldOffset, void* data, uint32_t size)
 {
-    il2cpp_codegen_write_instance_field_data((void*)instance, field, data, size);
+    il2cpp_codegen_assert_field_size(field, size);
+    il2cpp_codegen_assert_field_offset(field, fieldOffset);
+
+    void* fieldPointer = il2cpp_codegen_get_field_data_pointer(instance, fieldOffset);
+    il2cpp_codegen_memcpy(fieldPointer, data, size);
+    if (EmitWriteBarrier)
+        Il2CppCodeGenWriteBarrierForField(field, (void**)fieldPointer, NULL);
 }
 
-void* il2cpp_codegen_get_static_field_data_pointer(RuntimeField* field);
-void il2cpp_codegen_write_static_field_data(RuntimeField* field, void* data, uint32_t size);
-void* il2cpp_codegen_get_thread_static_field_data_pointer(RuntimeField* field);
-void il2cpp_codegen_write_thread_static_field_data(RuntimeField* field, void* data, uint32_t size);
+template<bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(intptr_t instance, RuntimeField* field, size_t fieldOffset, void* data, uint32_t size)
+{
+    il2cpp_codegen_write_field_data<EmitWriteBarrier>((void*)instance, field, fieldOffset, data, size);
+}
 
-template<typename T>
-void il2cpp_codegen_write_instance_field_data(void* instance, RuntimeField* field, no_infer<T> data)
+template<bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(uintptr_t instance, RuntimeField* field, size_t fieldOffset, void* data, uint32_t size)
+{
+    il2cpp_codegen_write_field_data<EmitWriteBarrier>((void*)instance, field, fieldOffset, data, size);
+}
+
+template<typename T, bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(void* instance, RuntimeField* field, size_t fieldOffset, no_infer<T> data)
 {
     il2cpp_codegen_assert_field_size(field, sizeof(T));
+    il2cpp_codegen_assert_field_offset(field, fieldOffset);
 
-    void* fieldPointer = il2cpp_codegen_get_instance_field_data_pointer(instance, field);
+    void* fieldPointer = il2cpp_codegen_get_field_data_pointer(instance, fieldOffset);
     *(T*)fieldPointer = data;
-    Il2CppCodeGenWriteBarrierForType(field->type, (void**)fieldPointer, NULL);
+    if (EmitWriteBarrier)
+        Il2CppCodeGenWriteBarrierForField(field, (void**)fieldPointer, NULL);
 }
 
-template<typename T>
-inline void il2cpp_codegen_write_instance_field_data(intptr_t instance, RuntimeField* field, no_infer<T> data)
+template<typename T, bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(intptr_t instance, RuntimeField* field, size_t fieldOffset, no_infer<T> data)
 {
-    il2cpp_codegen_write_instance_field_data<T>((void*)instance, field, data);
+    il2cpp_codegen_write_field_data<T, EmitWriteBarrier>((void*)instance, field, fieldOffset, data);
 }
 
-template<typename T>
-inline void il2cpp_codegen_write_instance_field_data(uintptr_t instance, RuntimeField* field, no_infer<T> data)
+template<typename T, bool EmitWriteBarrier>
+inline void il2cpp_codegen_write_field_data(uintptr_t instance, RuntimeField* field, size_t fieldOffset, no_infer<T> data)
 {
-    il2cpp_codegen_write_instance_field_data<T>((void*)instance, field, data);
-}
-
-template<typename T>
-void il2cpp_codegen_write_static_field_data(RuntimeField* field, no_infer<T> data)
-{
-    il2cpp_codegen_assert_field_size(field, sizeof(T));
-
-    void* fieldPointer = il2cpp_codegen_get_static_field_data_pointer(field);
-    *(T*)fieldPointer = data;
-    Il2CppCodeGenWriteBarrierForType(field->type, (void**)fieldPointer, NULL);
-}
-
-template<typename T>
-void il2cpp_codegen_write_thread_static_field_data(RuntimeField* field, no_infer<T> data)
-{
-    il2cpp_codegen_assert_field_size(field, sizeof(T));
-
-    void* fieldPointer = il2cpp_codegen_get_thread_static_field_data_pointer(field);
-    *(T*)fieldPointer = data;
-    Il2CppCodeGenWriteBarrierForType(field->type, (void**)fieldPointer, NULL);
+    il2cpp_codegen_write_field_data<T, EmitWriteBarrier>((void*)instance, field, fieldOffset, data);
 }
 
 inline Il2CppMethodPointer il2cpp_codegen_get_method_pointer(const RuntimeMethod* method)
@@ -1690,7 +1756,7 @@ inline intptr_t il2cpp_codegen_by_reference_get_value(Il2CppByReference* byRefer
 bool il2cpp_codegen_is_reference_or_contains_references(const RuntimeMethod* method);
 
 // Can't move to il2cpp-codegen-intrinsics.h because it needs `IL2CPP_ARRAY_BOUNDS_CHECK`
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
 template<typename T>
 inline T* il2cpp_span_get_item(T* refPtrValue, int32_t index, int32_t length)
 {
@@ -1886,6 +1952,18 @@ inline void il2cpp_codegen_check_sequence_point_exit(Il2CppSequencePointExecutio
 #endif
 }
 
+#if IL2CPP_CODE_COVERAGE
+void il2cpp_codegen_code_coverage_ensure_sequence_point_hits_allocated(const MethodInfo* method, int32_t count);
+
+inline void il2cpp_codegen_code_coverage_sequence_point_hit(const MethodInfo* method, int32_t localIndex)
+{
+    IL2CPP_ASSERT(method != nullptr);
+    IL2CPP_ASSERT(method->sequencePointHits != nullptr);
+    il2cpp::os::Atomic::Increment64Relaxed(&method->sequencePointHits[localIndex]);
+}
+
+#endif
+
 inline void il2cpp_codegen_check_pause_point()
 {
 #if IL2CPP_MONO_DEBUGGER
@@ -1995,16 +2073,113 @@ void il2cpp_codegen_set_generic_value_icall(THandleOnStack handle, int index, vo
     il2cpp::gc::GarbageCollector::SetWriteBarrier((void**)dest, elementSize);
 }
 
-template<typename T>
-inline void il2cpp_codegen_stind(T* dest, T source)
+// The RuntimeHelpers methods that read field RVA data. These are only called when the field handle came from
+// an ldtoken, so the conversion can load the RVA data directly - any other call goes to the managed method
+inline void il2cpp_codegen_runtime_helpers_initialize_array(RuntimeArray* array, const Il2CppFieldRvaData& rvaData)
 {
-    memcpy(dest, &source, sizeof(T));
+    if (array == NULL)
+        il2cpp_codegen_raise_exception(il2cpp_codegen_get_argument_null_exception("array"));
+
+    IL2CPP_ASSERT(il2cpp_codegen_class_is_value_type(array->klass->element_class) && !array->klass->element_class->has_references);
+
+    // Like CoreCLR and Mono, fill exactly the array, and refuse a field that is too small to fill it
+    size_t arraySize = (size_t)array->max_length * array->klass->element_size;
+    if (arraySize > rvaData.size)
+        il2cpp_codegen_raise_exception(il2cpp_codegen_get_argument_exception("field_handle", "Field not large enough to fill array"));
+
+    memcpy(il2cpp_array_addr_with_size(array, 0, 0), rvaData.data, arraySize);
 }
 
-template<typename TStorage, typename TSource>
-inline TStorage il2cpp_codegen_ldind(const TSource* source)
+template<typename TReadOnlySpan>
+inline TReadOnlySpan il2cpp_codegen_runtime_helpers_create_span(const Il2CppFieldRvaData& rvaData, size_t elementSize)
 {
-    TSource dest;
-    memcpy(&dest, source, sizeof(TSource));
-    return (TStorage)dest;
+#if IL2CPP_BYTE_ORDER != IL2CPP_LITTLE_ENDIAN
+    // The data is encoded little endian, if big endian support is needed a byte swap will be needed
+    IL2CPP_NOT_IMPLEMENTED_INTRINSIC(il2cpp_codegen_runtime_helpers_create_span)
+#endif
+    // Like CoreCLR and Mono, a size that is not a multiple of the element size rounds the length down
+
+    struct SpanData
+    {
+        const char* reference;
+        int32_t length;
+    };
+
+    static_assert(sizeof(SpanData) == sizeof(TReadOnlySpan), "Mismatch in SpanData layout");
+
+    SpanData d = {};
+    d.reference = rvaData.data;
+    d.length = (int32_t)(rvaData.size / elementSize);
+
+    TReadOnlySpan span;
+    memcpy(&span, &d, sizeof(TReadOnlySpan));
+    return span;
 }
+
+inline void* il2cpp_codegen_runtime_helpers_get_span_data_from(const Il2CppFieldRvaData& rvaData, size_t elementSize, int32_t* count)
+{
+#if IL2CPP_BYTE_ORDER != IL2CPP_LITTLE_ENDIAN
+    // The data is encoded little endian, if big endian support is needed a byte swap will be needed
+    IL2CPP_NOT_IMPLEMENTED_INTRINSIC(il2cpp_codegen_runtime_helpers_get_span_data_from)
+#endif
+    // Like CoreCLR and Mono, a size that is not a multiple of the element size rounds the length down
+
+    *count = (int32_t)(rvaData.size / elementSize);
+    return (void*)rvaData.data;
+}
+
+void il2cpp_codegen_delegate_invoke_open_inst(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeDelegate* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_closed_static(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeObject* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_open_virtual(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeDelegate* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_open_interface(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeDelegate* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_open_generic_virtual(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeDelegate* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_open_generic_interface(Il2CppMethodPointer methodPtr, const MethodInfo* method, RuntimeDelegate* thisPtr, void** args, void* result);
+void il2cpp_codegen_delegate_invoke_multicast(Il2CppMethodPointer methodPtr, const MethodInfo* method, Il2CppMulticastDelegate* thisPtr, void** args, void* result);
+
+// This class relies on the behavior on the C++ compiler in release
+// to inline and optimize out these the redundant _init checks so that we end
+// up with only one call to init() initialization per function
+// This is defined out for debug build because it greater bloats the build size
+struct CheckedLocalInit
+{
+    bool _init;
+    CheckedLocalInit() : _init(false) {}
+
+    template<typename T>
+    IL2CPP_FORCE_INLINE T* Init(T* expr, T* (*init)(T*))
+    {
+        if (_init)
+            return expr;
+        _init = true;
+        return init(expr);
+    }
+
+    template<typename T, typename TInit>
+    IL2CPP_FORCE_INLINE T* Init(T* expr, T* (*init)(TInit), TInit initParam)
+    {
+        if (_init)
+            return expr;
+        _init = true;
+        return init(initParam);
+    }
+
+    template<typename T>
+    IL2CPP_FORCE_INLINE void Init(T* expr, void (*init)(T*))
+    {
+        if (!_init)
+        {
+            init(expr);
+            _init = true;
+        }
+    }
+};
+
+#if IL2CPP_DEBUG
+#define CHECKED_LOCAL(name)
+#define CHECKED_LOCAL_INIT(name, expr, init) init(expr)
+#define CHECKED_LOCAL_INIT_PARAM(name, expr, init, initParam) init(initParam)
+#else
+#define CHECKED_LOCAL(name)    CheckedLocalInit name
+#define CHECKED_LOCAL_INIT(name, expr, init)  name.Init(expr, init)
+#define CHECKED_LOCAL_INIT_PARAM(name, expr, init, initParam)  name.Init(expr, init, initParam)
+#endif

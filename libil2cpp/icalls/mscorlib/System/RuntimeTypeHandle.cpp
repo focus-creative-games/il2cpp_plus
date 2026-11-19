@@ -231,7 +231,7 @@ namespace System
     {
         std::string str = utils::StringUtils::Utf16ToUtf8(utils::StringUtils::GetChars(name));
 
-        const Il2CppImage* callingImage = ImageStackCrawlMark::GetImageFromStackMark(stackMark);
+        //const Il2CppImage* callingImage = ImageStackCrawlMark::GetImageFromStackMark(stackMark);
 
         il2cpp::vm::TypeNameParseInfo info;
         il2cpp::vm::TypeNameParser parser(str, info, false);

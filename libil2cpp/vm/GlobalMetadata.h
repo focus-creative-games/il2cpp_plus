@@ -30,7 +30,7 @@ namespace vm
         static bool Initialize(int32_t* imagesCount, int32_t* assembliesCount);
 
         static void InitializeAllMethodMetadata();
-        static void* InitializeRuntimeMetadata(uintptr_t* metadataPointer, bool throwOnError);
+        static void* InitializeRuntimeMetadata(uintptr_t* metadataPointer, bool throwOnError, bool allowSharedGeneric = false);
         static void InitializeStringLiteralTable();
         static void InitializeWindowsRuntimeTypeNamesTables(WindowsRuntimeTypeNameToClassMap& windowsRuntimeTypeNameToClassMap, ClassToWindowsRuntimeTypeNameMap& classToWindowsRuntimeTypeNameMap);
         static void InitializeUnresolvedSignatureTable(Il2CppUnresolvedSignatureMap& unresolvedSignatureMap);
@@ -61,6 +61,7 @@ namespace vm
         static bool StructLayoutPackIsDefault(Il2CppMetadataTypeHandle handle);
         static int32_t StructLayoutPack(Il2CppMetadataTypeHandle handle);
         static bool StructLayoutSizeIsDefault(Il2CppMetadataTypeHandle handle);
+        static bool HasCctor(Il2CppMetadataTypeHandle handle);
         static std::pair<const char*, const char*> GetTypeNamespaceAndName(Il2CppMetadataTypeHandle handle);
 
         static Il2CppClass* GetNestedTypeFromOffset(const Il2CppClass* klass, TypeNestedTypeIndex offset);
@@ -73,13 +74,14 @@ namespace vm
         static const MethodInfo* GetMethodInfoFromMethodHandle(Il2CppMetadataMethodDefinitionHandle handle);
         static const MethodInfo* GetMethodInfoFromVTableSlot(const Il2CppClass* klass, int32_t vTableSlot);
         static const MethodInfo* GetMethodInfoFromEncodedIndex(EncodedMethodIndex methodIndex, Il2CppRGCTXInitMode rgctxInitMode = IL2CPP_RGCTX_INIT_MODE_DEFAULT);
-        static Il2CppGenericMethodKey BuildGenericMethodFromMethodSpec(const Il2CppMethodSpec* methodSpec);
+        static Il2CppGenericMethodKey BuildGenericMethodFromMethodSpec(GenericMethodIndex index);
 
         static const uint8_t* GetParameterDefaultValue(const MethodInfo* method, int32_t parameterPosition, const Il2CppType** type, bool* isExplicitlySetNullDefaultValue);
         static const uint8_t* GetFieldDefaultValue(const FieldInfo* field, const Il2CppType** type);
         static uint32_t GetFieldOffset(const Il2CppClass* klass, int32_t fieldIndexInType, FieldInfo* field);
         static int GetFieldMarshaledSizeForField(const FieldInfo* field);
         static int32_t GetInlineArrayLengthForType(const Il2CppType* type);
+        static int32_t GetExplicitSizeForType(const Il2CppType* type);
 
         static Il2CppMetadataFieldInfo GetFieldInfo(const Il2CppClass* klass, TypeFieldIndex index);
         static Il2CppMetadataMethodInfo GetMethodInfo(const Il2CppClass* klass, TypeMethodIndex index);
@@ -89,6 +91,7 @@ namespace vm
         static Il2CppMetadataPropertyInfo GetPropertyInfo(const Il2CppClass* klass, TypePropertyIndex index);
         static Il2CppMetadataEventInfo GetEventInfo(const Il2CppClass* klass, TypeEventIndex index);
         static uint32_t GetReturnParameterToken(Il2CppMetadataMethodDefinitionHandle handle);
+        static uint32_t GetParameterToken(const Il2CppClass* klass, Il2CppMetadataMethodDefinitionHandle handle, MethodParameterIndex paramIndex);
 
         static Il2CppMetadataGenericContainerHandle GetGenericContainerFromGenericClass(const Il2CppGenericClass* genericClass);
         static Il2CppMetadataGenericContainerHandle GetGenericContainerFromMethod(Il2CppMetadataMethodDefinitionHandle handle);
@@ -96,7 +99,8 @@ namespace vm
         static const MethodInfo* GetGenericInstanceMethod(const MethodInfo* genericMethodDefinition, const Il2CppGenericContext* context);
         static const Il2CppType* GetTypeFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
         static Il2CppGenericMethod BuildGenericMethodFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
-        static std::pair<const Il2CppType*, const MethodInfo*> GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxDef);
+        static std::pair<const Il2CppType*, const MethodInfo*> GetConstrainedCallFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxMethodDef);
+        static std::pair<const Il2CppType*, FieldIndex> GetFieldInfoFromRgctxDefinition(const Il2CppRGCTXDefinition* rgctxTypeDef, const Il2CppRGCTXDefinition* rgctxFieldDef);
         static Il2CppClass* GetContainerDeclaringType(Il2CppMetadataGenericContainerHandle handle);
         static Il2CppClass* GetParameterDeclaringType(Il2CppMetadataGenericParameterHandle handle);
         static const MethodInfo* GetParameterDeclaringMethod(Il2CppMetadataGenericParameterHandle handle);
@@ -113,6 +117,14 @@ namespace vm
 
         static const MethodInfo* GetMethodInfoFromCatchPoint(const Il2CppCatchPoint* cp);
         static const MethodInfo* GetMethodInfoFromSequencePoint(const Il2CppSequencePoint* cp);
+#if IL2CPP_CODE_COVERAGE
+        static MethodIndex GetMethodDefinitionIndex(const MethodInfo* method);
+        static bool IsValidCodeCoverageSequencePoint(const Il2CppSequencePoint* sp);
+        static const Il2CppSequencePoint* FindFirstSequencePoint(const MethodInfo* method);
+        static int32_t GetSequencePointCount(const MethodInfo* method);
+#endif
+        // Generic table-walk: invokes callback for each initialized method definition (holds g_MetadataLock).
+        static void WalkInitializedMethods(MethodWalkCallback callback, void* context);
         static Il2CppClass* GetTypeInfoFromTypeSourcePair(const Il2CppTypeSourceFilePair* pair);
 
         static Il2CppClass* GetTypeInfoFromTypeIndex(TypeIndex index, bool throwOnError = true);
@@ -131,6 +143,11 @@ namespace vm
 #if IL2CPP_ENABLE_NATIVE_STACKTRACES
         static void GetAllManagedMethods(std::vector<MethodDefinitionKey>& managedMethods);
 #endif
+
+        static int32_t GetInvokerTableIndexForMethod(const Il2CppImage* image, uint32_t rid);
+        static RGCTXCollection GetRGCTXItems(const Il2CppImage* image, uint32_t token);
+        static uint32_t GetImageStaticConstructorCount(const Il2CppImage* image);
+        static TypeDefinitionIndex GetStaticConstructorTypeIndex(const Il2CppImage* image, uint32_t index);
     };
 }
 }

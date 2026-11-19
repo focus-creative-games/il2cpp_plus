@@ -59,5 +59,10 @@ namespace vm
     {
         return (Il2CppGenericClass*)s_GenericClassMemoryPool->Calloc(1, sizeof(Il2CppGenericClass));
     }
+
+    bool Public_MetadataContains(const void* metaPtr)
+    {
+        return s_MetadataMemoryPool->Contains(metaPtr);
+    }
 }
 }

@@ -96,6 +96,16 @@ namespace os
         }
     }
 
+    Thread* Thread::Allocate()
+    {
+        return new Thread();
+    }
+
+    void Thread::Free(Thread* thread)
+    {
+        delete thread;
+    }
+
     void Thread::Init()
     {
         il2cpp::os::ThreadImpl::AllocateStaticData();
@@ -237,7 +247,11 @@ namespace os
         startData->startFunctionArgument = arg;
         startData->thread = this;
 
-        return m_Thread->Run(RunWrapper, startData, s_DefaultAffinityMask);
+        ErrorCode status = m_Thread->Run(RunWrapper, startData, s_DefaultAffinityMask);
+        if (status != kErrorCodeSuccess)
+            delete startData;
+
+        return status;
     }
 
     WaitStatus Thread::Join()
@@ -406,6 +420,16 @@ namespace os
 
     Thread::~Thread()
     {
+    }
+
+    Thread* Thread::Allocate()
+    {
+        return new Thread();
+    }
+
+    void Thread::Free(Thread* thread)
+    {
+        delete thread;
     }
 
     void Thread::Init()

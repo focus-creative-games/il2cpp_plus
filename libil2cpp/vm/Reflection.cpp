@@ -23,13 +23,11 @@
 #include "vm/Reflection.h"
 #include "vm/String.h"
 #include "vm/AssemblyName.h"
+#include "vm/MetadataLock.h"
 #include "utils/Il2CppHashMap.h"
 #include "utils/StringUtils.h"
 #include "utils/HashUtils.h"
 #include "gc/AppendOnlyGCHashMap.h"
-
-
-#include "gc/Allocator.h"
 
 template<typename T>
 struct ReflectionMapHash
@@ -69,8 +67,8 @@ typedef ReflectionMap<std::pair<const MethodInfo*, Il2CppClass*>, Il2CppArray*> 
 
 typedef il2cpp::gc::AppendOnlyGCHashMap<const Il2CppType*, Il2CppReflectionType*, il2cpp::metadata::Il2CppTypeHash, il2cpp::metadata::Il2CppTypeEqualityComparer> TypeMap;
 
-typedef Il2CppHashMap<Il2CppMetadataGenericParameterHandle, const MonoGenericParameterInfo*, il2cpp::utils::PassThroughHash<Il2CppMetadataGenericParameterHandle> > MonoGenericParameterMap;
-typedef Il2CppHashMap<const  Il2CppAssembly*, const Il2CppMonoAssemblyName*, il2cpp::utils::PointerHash<const Il2CppAssembly> > MonoAssemblyNameMap;
+typedef Il2CppReaderWriterLockedHashMap<Il2CppMetadataGenericParameterHandle, const MonoGenericParameterInfo*, il2cpp::utils::PassThroughHash<Il2CppMetadataGenericParameterHandle> > MonoGenericParameterMap;
+typedef Il2CppReaderWriterLockedHashMap<const Il2CppAssembly*, const Il2CppMonoAssemblyName*, il2cpp::utils::PointerHash<const Il2CppAssembly> > MonoAssemblyNameMap;
 
 // these needs to be pointers and allocated after GC is initialized since it uses GC Allocator
 static AssemblyMap* s_AssemblyMap;
@@ -716,30 +714,42 @@ namespace vm
 
     const MonoGenericParameterInfo* Reflection::GetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param)
     {
-        MonoGenericParameterMap::const_iterator it = s_MonoGenericParamterMap->find(param);
-        if (it == s_MonoGenericParamterMap->end())
-            return NULL;
-
-        return it->second;
+        const MonoGenericParameterInfo* monoParam = NULL;
+        s_MonoGenericParamterMap->TryGet(param, &monoParam);
+        return monoParam;
     }
 
-    void Reflection::SetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param, const MonoGenericParameterInfo *monoParam)
+    const MonoGenericParameterInfo* Reflection::SetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param, const MonoGenericParameterInfo *monoParam)
     {
-        s_MonoGenericParamterMap->insert(std::make_pair(param, monoParam));
+        // Another thread may have added an entry for this parameter since the caller's lookup missed.
+        // Entries are never removed while the runtime is running, so the existing one is safe to return.
+        if (s_MonoGenericParamterMap->Add(param, monoParam))
+            return monoParam;
+
+        const MonoGenericParameterInfo* existing = NULL;
+        s_MonoGenericParamterMap->TryGet(param, &existing);
+        IL2CPP_ASSERT(existing != NULL);
+        return existing;
     }
 
     const Il2CppMonoAssemblyName* Reflection::GetMonoAssemblyName(const Il2CppAssembly *assembly)
     {
-        MonoAssemblyNameMap::const_iterator it = s_MonoAssemblyNameMap->find(assembly);
-        if (it == s_MonoAssemblyNameMap->end())
-            return NULL;
-
-        return it->second;
+        const Il2CppMonoAssemblyName* aname = NULL;
+        s_MonoAssemblyNameMap->TryGet(assembly, &aname);
+        return aname;
     }
 
-    void Reflection::SetMonoAssemblyName(const Il2CppAssembly *assembly, const Il2CppMonoAssemblyName *aname)
+    const Il2CppMonoAssemblyName* Reflection::SetMonoAssemblyName(const Il2CppAssembly *assembly, const Il2CppMonoAssemblyName *aname)
     {
-        s_MonoAssemblyNameMap->insert(std::make_pair(assembly, aname));
+        // Another thread may have added an entry for this assembly since the caller's lookup missed.
+        // Entries are never removed while the runtime is running, so the existing one is safe to return.
+        if (s_MonoAssemblyNameMap->Add(assembly, aname))
+            return aname;
+
+        const Il2CppMonoAssemblyName* existing = NULL;
+        s_MonoAssemblyNameMap->TryGet(assembly, &existing);
+        IL2CPP_ASSERT(existing != NULL);
+        return existing;
     }
 
     void Reflection::ClearStatics()
@@ -761,16 +771,17 @@ namespace vm
         delete s_TypeMap;
         s_TypeMap = NULL;
 
-        for (auto it : *s_MonoGenericParamterMap)
+        // The runtime is shutting down and no other threads use these maps, so iterating without the lock is safe.
+        for (MonoGenericParameterMap::iterator it = s_MonoGenericParamterMap->UnlockedBegin(); it != s_MonoGenericParamterMap->UnlockedEnd(); ++it)
         {
-            IL2CPP_FREE((void*)it.second->constraints);
-            IL2CPP_FREE((void*)it.second);
+            IL2CPP_FREE((void*)it->second->constraints);
+            IL2CPP_FREE((void*)it->second);
         }
         delete s_MonoGenericParamterMap;
         s_MonoGenericParamterMap = NULL;
 
-        for (auto it : *s_MonoAssemblyNameMap)
-            IL2CPP_FREE((void*)it.second);
+        for (MonoAssemblyNameMap::iterator it = s_MonoAssemblyNameMap->UnlockedBegin(); it != s_MonoAssemblyNameMap->UnlockedEnd(); ++it)
+            IL2CPP_FREE((void*)it->second);
         delete s_MonoAssemblyNameMap;
         s_MonoAssemblyNameMap = NULL;
 

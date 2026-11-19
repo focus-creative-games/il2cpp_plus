@@ -1,13 +1,16 @@
 #pragma once
 #include "il2cpp-config.h"
 #include "il2cpp-intrinsics-config.h"
+#include "intrinsics/System.Private.CoreLib/System/Runtime/Intrinsics/X86/X86Base/X64.h"
 
 #include "codegen/il2cpp-codegen-metadata.h"
 
+#if IL2CPP_X86BASE_IS_SUPPORTED
 #if defined(__GNUC__) || defined(__clang__)
 // Utility for this class only that provides access to CPUID instruction
 #include <cpuid.h>
 #endif
+#endif // IL2CPP_X86BASE_IS_SUPPORTED
 
 namespace il2cpp
 {
@@ -57,8 +60,8 @@ namespace X86
         return {};
     #endif
 #else
-    il2cpp_codegen_raise_platform_not_supported_exception(NULL);
-    return {};
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
+        return {};
 #endif
     }
 
@@ -84,8 +87,8 @@ namespace X86
         return {};
     #endif
 #else
-    il2cpp_codegen_raise_platform_not_supported_exception(NULL);
-    return {};
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
+        return {};
 #endif
     }
 
@@ -95,10 +98,27 @@ namespace X86
         EmitTemplateParams: true
     */
     template<typename TRet, typename TArg1, typename TArg2, typename TArg3>
-    inline TRet il2cpp_intrinsic__x86_base_div_rem_CE0F6(TArg1 arg1, TArg2 arg2, TArg3 arg3)
+    inline TRet il2cpp_intrinsic__x86_base_div_rem_CE0F6(uint32_t lower, int32_t upper, int32_t divisor)
     {
-        il2cpp_codegen_raise_not_supported_exception();
+#if IL2CPP_X86BASE_IS_SUPPORTED
+#if defined(_MSC_VER)
+        int64_t dividend = (static_cast<int64_t>(upper) << 32) | lower;
+        int32_t remainder;
+        int32_t quotient = _div64(dividend, divisor, &remainder);
+#else
+        int32_t quotient, remainder;
+        __asm__ (
+            "idivl %[divisor]"
+            : "=a"(quotient), "=d"(remainder)
+            : "a"(lower), "d"(upper), [divisor]"rm"(divisor)
+        );
+#endif
+        auto ret = Il2CppRuntimeValueTuple<int32_t, int32_t>(quotient, remainder);
+        return INTRINSIC_CAST(decltype(ret), TRet, ret);
+#else
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
         return {};
+#endif
     }
 
     /* METHOD MAPPING
@@ -107,10 +127,27 @@ namespace X86
         EmitTemplateParams: true
     */
     template<typename TRet, typename TArg1, typename TArg2, typename TArg3>
-    inline TRet il2cpp_intrinsic__x86_base_div_rem_30543(TArg1 arg1, TArg2 arg2, TArg3 arg3)
+    inline TRet il2cpp_intrinsic__x86_base_div_rem(uint32_t lower, uint32_t upper, uint32_t divisor)
     {
-        il2cpp_codegen_raise_not_supported_exception();
+#if IL2CPP_X86BASE_IS_SUPPORTED
+#if defined(_MSC_VER)
+        uint64_t dividend = (static_cast<uint64_t>(upper) << 32) | lower;
+        uint32_t remainder;
+        uint32_t quotient = _udiv64(dividend, divisor, &remainder);
+#else
+        uint32_t quotient, remainder;
+        __asm__ (
+            "divl %[divisor]"
+            : "=a"(quotient), "=d"(remainder)
+            : "a"(lower), "d"(upper), [divisor]"rm"(divisor)
+        );
+#endif
+        auto ret = Il2CppRuntimeValueTuple<uint32_t, uint32_t>(quotient, remainder);
+        return INTRINSIC_CAST(decltype(ret), TRet, ret);
+#else
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
         return {};
+#endif
     }
 
     /* METHOD MAPPING
@@ -119,10 +156,13 @@ namespace X86
         EmitTemplateParams: true
     */
     template<typename TRet, typename TArg1, typename TArg2, typename TArg3>
-    inline TRet il2cpp_intrinsic__x86_base_div_rem(TArg1 lower, TArg2 upper, TArg3 divisor)
+    inline TRet il2cpp_intrinsic__x86_base_div_rem_intptr(uintptr_t lower, intptr_t upper, intptr_t divisor)
     {
-        il2cpp_codegen_raise_not_supported_exception();
-        return {};
+#if IL2CPP_SIZEOF_VOID_P == 4
+        return il2cpp_intrinsic__x86_base_div_rem_signed<TRet, TArg1, TArg2, TArg3>(static_cast<uint32_t>(lower), static_cast<int32_t>(upper), static_cast<int32_t>(divisor));
+#else
+        return X86Base::il2cpp_intrinsic__x64_div_rem_signed<TRet, TArg1, TArg2, TArg3>(lower, upper, divisor);
+#endif
     }
 
     /* METHOD MAPPING
@@ -130,11 +170,14 @@ namespace X86
         AssemblyName: System.Private.CoreLib
         EmitTemplateParams: true
     */
-    template<typename TRet,typename TArg1, typename TArg2, typename TArg3>
-    inline TRet il2cpp_intrinsic__x86_base_div_rem_HANDHASH(TArg1 lower, TArg2 upper, TArg3 divisor)
+    template<typename TRet, typename TArg1, typename TArg2, typename TArg3>
+    inline TRet il2cpp_intrinsic__x86_base_div_rem_uintptr(uintptr_t lower, uintptr_t upper, uintptr_t divisor)
     {
-        il2cpp_codegen_raise_not_supported_exception();
-        return {};
+#if IL2CPP_SIZEOF_VOID_P == 4
+        return il2cpp_intrinsic__x86_base_div_rem<TRet, TArg1, TArg2, TArg3>(static_cast<uint32_t>(lower), static_cast<uint32_t>(upper), static_cast<uint32_t>(divisor));
+#else
+        return X86Base::il2cpp_intrinsic__x64_div_rem<TRet, TArg1, TArg2, TArg3>(lower, upper, divisor);
+#endif
     }
 
     /* METHOD MAPPING
@@ -147,40 +190,40 @@ namespace X86
     {
     #if IL2CPP_X86BASE_IS_SUPPORTED
         #if defined(_MSC_VER)
-            // MSVC implementation
-            int cpuInfo[4];
-            __cpuidex(cpuInfo,
-                    INTRINSIC_CAST(TArg1, int, functionId),
-                    INTRINSIC_CAST(TArg2, int, subFunctionId));
+        // MSVC implementation
+        int cpuInfo[4];
+        __cpuidex(cpuInfo,
+            INTRINSIC_CAST(TArg1, int, functionId),
+            INTRINSIC_CAST(TArg2, int, subFunctionId));
 
-            TRet result = {};
-            memcpy(
-                &result, cpuInfo, sizeof(cpuInfo)
-            );
-            return result;
+        TRet result = {};
+        memcpy(
+            &result, cpuInfo, sizeof(cpuInfo)
+        );
+        return result;
         #elif defined(__GNUC__) || defined(__clang__)
-            // GCC/Clang implementation
+        // GCC/Clang implementation
 
-            unsigned int eax, ebx, ecx, edx;
+        unsigned int eax, ebx, ecx, edx;
 
-            // Use the standard __get_cpuid function and handle the subfunction in ecx
-            ecx = INTRINSIC_CAST(TArg2, unsigned int, subFunctionId);
-            __get_cpuid(
-                INTRINSIC_CAST(TArg1, unsigned int, functionId),
-                &eax, &ebx, &ecx, &edx);
+        // Use the standard __get_cpuid function and handle the subfunction in ecx
+        ecx = INTRINSIC_CAST(TArg2, unsigned int, subFunctionId);
+        __get_cpuid(
+            INTRINSIC_CAST(TArg1, unsigned int, functionId),
+            &eax, &ebx, &ecx, &edx);
 
-            int cpuInfo[4] = {(int)eax, (int)ebx, (int)ecx, (int)edx};
-            TRet result = {};
-            memcpy(
-                &result, cpuInfo, sizeof(cpuInfo)
-            );
-            return result;
+        int cpuInfo[4] = {(int)eax, (int)ebx, (int)ecx, (int)edx};
+        TRet result = {};
+        memcpy(
+            &result, cpuInfo, sizeof(cpuInfo)
+        );
+        return result;
         #else
-            il2cpp_codegen_raise_not_supported_exception();
-            return {};
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
+        return {};
         #endif
     #else
-        il2cpp_codegen_raise_not_supported_exception();
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
         return {};
     #endif
     }
@@ -191,19 +234,17 @@ namespace X86
     */
     inline void il2cpp_intrinsic__x86_base_pause()
     {
-        #if IL2CPP_X86BASE_IS_SUPPORTED
-            #if defined(_MSC_VER)
-                _mm_pause();
-            #elif defined(__GNUC__) || defined(__clang__)
-                __builtin_ia32_pause();
-            #else
-                il2cpp_codegen_raise_not_supported_exception();
-                return;
-            #endif
-        #else
-            il2cpp_codegen_raise_not_supported_exception();
-            return;
-        #endif
+    #if IL2CPP_X86BASE_IS_SUPPORTED
+    #if defined(_MSC_VER)
+        _mm_pause();
+    #elif defined(__GNUC__) || defined(__clang__)
+        __builtin_ia32_pause();
+    #else
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
+    #endif
+    #else
+        il2cpp_codegen_raise_platform_not_supported_exception(NULL);
+    #endif
     }
 } // namespace X86
 } // namespace Intrinsics

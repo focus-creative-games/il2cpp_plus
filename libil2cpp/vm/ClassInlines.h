@@ -4,6 +4,7 @@
 #include "il2cpp-config.h"
 #include "il2cpp-class-internals.h"
 #include "il2cpp-object-internals.h"
+#include "os/Atomic.h"
 
 namespace il2cpp
 {
@@ -24,15 +25,28 @@ namespace vm
             return InitFromCodegenSlow(klass);
         }
 
-        static IL2CPP_FORCE_INLINE const MethodInfo* InitRgcxFromCodegen(const MethodInfo *method)
+        // rgctx_data is published by another thread (with a release fence) once the class or generic
+        // method is set up. Everything read from the table depends on the loaded pointer, which orders
+        // those reads on all supported CPUs, so a relaxed load suffices on this hot path.
+        static IL2CPP_FORCE_INLINE const Il2CppRGCTXData* InitMethodRgctxFromCodegen(const MethodInfo *method)
         {
-            if (method->rgctx_data)
-                return method;
-            return InitRgctxFromCodegenSlow(method);
+            const Il2CppRGCTXData* rgctx_data = os::Atomic::LoadPointerRelaxed(&method->rgctx_data);
+            if (rgctx_data)
+                return rgctx_data;
+            return InitMethodRgctxFromCodegenSlow(method);
+        }
+
+        static IL2CPP_FORCE_INLINE const Il2CppRGCTXData* InitClassRgctxFromCodegen(const MethodInfo* method)
+        {
+            const Il2CppRGCTXData* rgctx_data = os::Atomic::LoadPointerRelaxed(&method->klass->rgctx_data);
+            if (rgctx_data)
+                return rgctx_data;
+            return InitClassRgctxFromCodegenSlow(method);
         }
 
         static IL2CPP_NO_INLINE Il2CppClass* InitFromCodegenSlow(Il2CppClass *klass);
-        static IL2CPP_NO_INLINE const MethodInfo* InitRgctxFromCodegenSlow(const MethodInfo* method);
+        static IL2CPP_NO_INLINE const Il2CppRGCTXData* InitMethodRgctxFromCodegenSlow(const MethodInfo* method);
+        static IL2CPP_NO_INLINE const Il2CppRGCTXData* InitClassRgctxFromCodegenSlow(const MethodInfo* method);
 
         //internal
         static IL2CPP_FORCE_INLINE const VirtualInvokeData& GetInterfaceInvokeDataFromVTable(Il2CppObject* obj, const Il2CppClass* itf, Il2CppMethodSlot slot)
@@ -43,9 +57,9 @@ namespace vm
 
             for (uint16_t i = 0; i < klass->interface_offsets_count; i++)
             {
-                if (klass->interfaceOffsets[i].interfaceType == itf)
+                if (klass->interfaces[i].interfaceType == itf)
                 {
-                    int32_t offset = klass->interfaceOffsets[i].offset;
+                    int32_t offset = klass->interfaces[i].offset;
                     IL2CPP_ASSERT(offset != -1);
                     IL2CPP_ASSERT(offset + slot < klass->vtable_count);
                     return klass->vtable[offset + slot];
@@ -62,9 +76,9 @@ namespace vm
 
             for (uint16_t i = 0; i < klass->interface_offsets_count; i++)
             {
-                if (klass->interfaceOffsets[i].interfaceType == itf)
+                if (klass->interfaces[i].interfaceType == itf)
                 {
-                    int32_t offset = klass->interfaceOffsets[i].offset;
+                    int32_t offset = klass->interfaces[i].offset;
                     IL2CPP_ASSERT(offset != -1);
                     IL2CPP_ASSERT(offset + slot < klass->vtable_count);
                     return klass->vtable[offset + slot];
@@ -81,9 +95,9 @@ namespace vm
 
             for (uint16_t i = 0; i < klass->interface_offsets_count; i++)
             {
-                if (klass->interfaceOffsets[i].interfaceType == itf)
+                if (klass->interfaces[i].interfaceType == itf)
                 {
-                    int32_t offset = klass->interfaceOffsets[i].offset;
+                    int32_t offset = klass->interfaces[i].offset;
                     IL2CPP_ASSERT(offset != -1);
                     IL2CPP_ASSERT(offset + slot < klass->vtable_count);
                     return &klass->vtable[offset + slot];

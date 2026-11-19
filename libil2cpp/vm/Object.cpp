@@ -16,6 +16,7 @@
 #include "vm/ClassInlines.h"
 #include "vm/Exception.h"
 #include "vm/Field.h"
+#include "vm/IDynamicInterfaceCastable.h"
 #include "vm/MetadataCache.h"
 #include "vm/Method.h"
 #include "vm/Object.h"
@@ -177,7 +178,11 @@ namespace vm
     int32_t Object::GetHash(Il2CppObject* obj)
     {
         // shift away unused bits due to alignment, then use Knuth's multiplicative hash
-        return (((uint32_t)(intptr_t)(obj)) >> kObjectAlignmentShift) * 2654435761u;
+        uint32_t hash = (uint32_t)(((uintptr_t)(obj) >> kObjectAlignmentShift) * 2654435761u);
+
+        // Callers such as ConditionalWeakTable read 0 as "this object
+        // has never been hashed", so never hand it out - CoreCLR enforces the same invariant.
+        return hash != 0 ? (int32_t)hash : 1;
     }
 
     uint32_t Object::GetSize(Il2CppObject* obj)
@@ -229,7 +234,7 @@ namespace vm
         return vtableSlotMethod;
     }
 
-    Il2CppObject* Object::IsInst(Il2CppObject *obj, Il2CppClass *klass)
+    Il2CppObject* Object::IsInst(Il2CppObject *obj, Il2CppClass *klass, bool throwIfNotImplemented)
     {
         if (!obj)
             return NULL;
@@ -238,22 +243,31 @@ namespace vm
         if (Class::IsAssignableFrom(klass, objClass))
             return obj;
 
-        if (!objClass->is_import_or_windows_runtime)
-            return NULL;
-
-        // check if klass has an interface id
-        if (Class::IsInterface(klass) && klass->interopData != NULL)
+#if IL2CPP_SUPPORTS_COM_INTEROP
+        if (objClass->is_import_or_windows_runtime)
         {
-            const Il2CppGuid* iid = klass->interopData->guid;
-            if (iid != NULL)
+            // check if klass has an interface id
+            if (Class::IsInterface(klass) && klass->interopData != NULL)
             {
-                Il2CppIUnknown* unknown = RCW::QueryInterfaceNoAddRef<false>(static_cast<Il2CppComObject*>(obj), *iid);
-                if (unknown)
-                    return static_cast<Il2CppComObject*>(obj);
+                const Il2CppGuid* iid = klass->interopData->guid;
+                if (iid != NULL)
+                {
+                    Il2CppIUnknown* unknown = RCW::QueryInterfaceNoAddRef<false>(static_cast<Il2CppComObject*>(obj), *iid);
+                    if (unknown)
+                        return static_cast<Il2CppComObject*>(obj);
+                }
             }
-        }
 
-        return (klass == il2cpp_defaults.object_class) ? obj : NULL;
+            return (klass == il2cpp_defaults.object_class) ? obj : NULL;
+        }
+#endif // IL2CPP_SUPPORTS_COM_INTEROP
+
+#if MONO_NET_BCL
+        if (vm::IDynamicInterfaceCastable::IsDynamicallyCastable(objClass))
+            return vm::IDynamicInterfaceCastable::IsInst(obj, klass, throwIfNotImplemented);
+#endif
+
+        return NULL;
     }
 
     Il2CppObject* Object::New(Il2CppClass *klass)
@@ -350,8 +364,10 @@ namespace vm
 
     void Object::UnboxNullable(Il2CppObject* obj, Il2CppClass* nullableClass, void* storage)
     {
+        // hybridclr may store the storage on the EvalStack which is a heap, so we can't assert it's on the stack.
+        // because we register the EvalStack as a root, so the GC will find storage as a root,
         // We assume storage is on the stack, if not we'll need a write barrier
-        IL2CPP_ASSERT_STACK_PTR(storage);
+        // IL2CPP_ASSERT_STACK_PTR(storage);
 
         // After the assert above, we can safely call this method, because the GC will find storage as a root,
         // since it is on the stack.

@@ -14,6 +14,8 @@
 #include "vm/Exception.h"
 #include "vm/MetadataCache.h"
 
+#include "hybridclr/interop/Il2CppApi.h"
+
 namespace il2cpp
 {
 namespace icalls
@@ -61,6 +63,11 @@ namespace System
         };
         vm::Runtime::Invoke(customAttributeDataConstructor, customAttributeData, params, NULL);
         return customAttributeData;
+    }
+
+    Il2CppObject* Public_CreateCustomAttributeData(const Il2CppAssembly* assembly, const il2cpp::metadata::LazyCustomAttributeData& data)
+    {
+        return CreateCustomAttributeData(assembly, data);
     }
 
     Il2CppArray* MonoCustomAttrs::GetCustomAttributesDataInternal(Il2CppObject* obj)

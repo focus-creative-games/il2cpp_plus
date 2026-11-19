@@ -8,6 +8,7 @@
 #include "vm/Class.h"
 #include "vm/CCW.h"
 #include "vm/Exception.h"
+#include "vm/Field.h"
 #include "vm/Object.h"
 #include "vm/Reflection.h"
 #include "vm/Runtime.h"
@@ -25,7 +26,7 @@
 #include "vm-utils/VmStringUtils.h"
 #include "vm-utils/DebugSymbolReader.h"
 
-#if !MONO_NET8_BCL
+#if !MONO_NET_BCL
 typedef Il2CppStackFrame Il2CppMonoStackFrame;
 #endif
 
@@ -39,7 +40,7 @@ namespace vm
         il2cpp::utils::Debugger::HandleException(ex);
 #endif
 
-#if MONO_NET8_BCL
+#if MONO_NET_BCL
         Il2CppClass* stackFrameClass = il2cpp_defaults.mono_stack_frame_class;
 #else
         Il2CppClass* stackFrameClass = il2cpp_defaults.stack_frame_class;
@@ -521,7 +522,11 @@ namespace vm
 
     Il2CppException* Exception::GetTypeLoadException(const utils::StringView<char>& namespaze, const utils::StringView<char>& typeName, const utils::StringView<char>& assemblyName)
     {
+#if MONO_NET_BCL
+        std::string exceptionMessage = "Could not resolve type '";
+#else
         std::string exceptionMessage = "Could not load type '";
+#endif
 
         if (!namespaze.IsEmpty())
         {
@@ -530,7 +535,12 @@ namespace vm
         }
 
         exceptionMessage.append(typeName.Str(), typeName.Length());
+
+#if MONO_NET_BCL
+        exceptionMessage += "' in assembly '";
+#else
         exceptionMessage += "' from assembly '";
+#endif
 
         if (assemblyName.IsEmpty())
         {
@@ -542,7 +552,7 @@ namespace vm
         }
 
         exceptionMessage += "'.";
-        return Exception::GetTypeLoadException(exceptionMessage.c_str());
+        return Exception::GetTypeLoadException(exceptionMessage.c_str(), typeName.Str());
     }
 
     Il2CppException* Exception::GetTypeLoadExceptionForWindowsRuntimeType(const utils::StringView<char>& namespaze, const utils::StringView<char>& typeName)
@@ -558,7 +568,7 @@ namespace vm
         typeLoadExceptionMessage.append(typeName.Str(), typeName.Length());
         typeLoadExceptionMessage += "'.";
 
-        Il2CppException* typeLoadException = Exception::GetTypeLoadException(typeLoadExceptionMessage.c_str());
+        Il2CppException* typeLoadException = Exception::GetTypeLoadException(typeLoadExceptionMessage.c_str(), typeName.Str());
 
         // If there's no '.' in neither typeName and namespace specified, it means there is no namespace specified
         // Therefore exception information should contain inner exception saying format is not recognized
@@ -576,7 +586,7 @@ namespace vm
     Il2CppException* Exception::GetTypeLoadExceptionForInvalidOffset(const utils::StringView<char>& typeName, size_t firstInvalidOffset)
     {
         std::string message = utils::StringUtils::Printf("Could not load type '%s'.  Invalid field offset at offset %d.", typeName.Str(), firstInvalidOffset);
-        return GetTypeLoadException(message.c_str());
+        return GetTypeLoadException(message.c_str(), typeName.Str());
     }
 
     Il2CppException* Exception::GetOutOfMemoryException(const utils::StringView<Il2CppChar>& msg)
@@ -614,9 +624,20 @@ namespace vm
         return FromNameMsg(vm::Image::GetCorlib(), "System", "ArrayTypeMismatchException", NULL);
     }
 
-    Il2CppException* Exception::GetTypeLoadException(const char* msg)
+    Il2CppException* Exception::GetTypeLoadException(const char* msg, const char* typeName)
     {
-        return FromNameMsg(vm::Image::GetCorlib(), "System", "TypeLoadException", msg);
+        Il2CppException* ex = FromNameMsg(vm::Image::GetCorlib(), "System", "TypeLoadException", msg);
+
+#if MONO_NET_BCL
+        if (ex != NULL && typeName != NULL)
+        {
+            FieldInfo* classNameField = vm::Class::GetFieldFromName(Object::GetClass(ex), "_className");
+            if (classNameField != NULL)
+                vm::Field::SetValue(ex, classNameField, vm::String::New(typeName));
+        }
+#endif
+
+        return ex;
     }
 
     Il2CppException* Exception::GetEntryPointNotFoundException(const char* msg)
@@ -723,6 +744,21 @@ namespace vm
     Il2CppException* Exception::GetFileNotFoundException(const utils::StringView<Il2CppChar>& msg)
     {
         return FromNameMsg(Image::GetCorlib(), "System.IO", "FileNotFoundException", msg);
+    }
+
+    Il2CppException* Public_GetStackOverflowException(const char* msg)
+    {
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "StackOverflowException", msg);
+    }
+
+    Il2CppException* Public_GetBadImageFormatException(const char* msg)
+    {
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "BadImageFormatException", msg);
+    }
+
+    Il2CppException* Public_GetMissingFieldException(const char* msg)
+    {
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "MissingFieldException", msg);
     }
 
     Il2CppException* Exception::GetCustomAttributeFormatException(const char* msg)

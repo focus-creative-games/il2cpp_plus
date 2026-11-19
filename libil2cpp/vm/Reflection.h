@@ -56,9 +56,11 @@ namespace vm
         static Il2CppArray* GetCustomAttrsInfo(Il2CppObject *obj, Il2CppClass* attributeClass);
         static metadata::CustomAttributeDataReader GetCustomAttrsDataReader(Il2CppObject *obj);
         static const MonoGenericParameterInfo* GetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param);
-        static void SetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param, const MonoGenericParameterInfo *monoParam);
+        // Thread safe. Returns the cached entry, which is not monoParam if another thread added one first.
+        static const MonoGenericParameterInfo* SetMonoGenericParameterInfo(Il2CppMetadataGenericParameterHandle param, const MonoGenericParameterInfo *monoParam);
         static const Il2CppMonoAssemblyName* GetMonoAssemblyName(const Il2CppAssembly *assembly);
-        static void SetMonoAssemblyName(const Il2CppAssembly *assembly, const Il2CppMonoAssemblyName *aname);
+        // Thread safe. Returns the cached entry, which is not aname if another thread added one first.
+        static const Il2CppMonoAssemblyName* SetMonoAssemblyName(const Il2CppAssembly *assembly, const Il2CppMonoAssemblyName *aname);
         static int GetMetadataToken(Il2CppObject* obj);
 
         static bool HasAttribute(Il2CppObject *obj, Il2CppClass *attributeClass);
@@ -87,6 +89,8 @@ namespace vm
     private:
         static bool HasAttribute(Il2CppReflectionParameter *parameter, Il2CppClass* attributeClass);
         static bool HasAttribute(const il2cpp::metadata::CustomAttributeDataReader& reader, Il2CppClass* attributeClass);
+
+    public:
         static Il2CppArray* GetCustomAttrsInfo(const il2cpp::metadata::CustomAttributeDataReader& reader, Il2CppClass* attributeClass);
     };
 } /* namespace vm */

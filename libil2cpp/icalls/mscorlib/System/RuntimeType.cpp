@@ -25,6 +25,8 @@
 #include "vm/String.h"
 #include "vm/Type.h"
 
+#include "hybridclr/interop/Il2CppApi.h"
+
 #include <vector>
 #include <set>
 
@@ -809,6 +811,20 @@ namespace System
         return il2cpp::vm::String::NewWrapper(name.c_str());
     }
 
+    std::string Public_getFullName(Il2CppReflectionRuntimeType* _type, bool full_name, bool assembly_qualified)
+    {
+        Il2CppTypeNameFormat format;
+
+        if (full_name)
+            format = assembly_qualified ?
+            IL2CPP_TYPE_NAME_FORMAT_ASSEMBLY_QUALIFIED :
+            IL2CPP_TYPE_NAME_FORMAT_FULL_NAME;
+        else
+            format = IL2CPP_TYPE_NAME_FORMAT_REFLECTION;
+
+        return vm::Type::GetName(_type->type.type, format);
+    }
+
     Il2CppReflectionType* RuntimeType::get_DeclaringType(Il2CppReflectionRuntimeType* _this)
     {
         Il2CppClass* declaringClass = vm::Type::GetDeclaringType(_this->type.type);
@@ -822,14 +838,14 @@ namespace System
         {
             std::string message;
             message = vm::Type::GetName(type->type, IL2CPP_TYPE_NAME_FORMAT_FULL_NAME) + " with rank " + utils::StringUtils::Printf("%d", rank) + " has too many dimensions.";
-            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str()));
+            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str(), NULL));
         }
 
         if (type->type->byref)
         {
             std::string message;
             message = "Could not create array type '" + vm::Type::GetName(type->type, IL2CPP_TYPE_NAME_FORMAT_FULL_NAME) + "'.";
-            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str()));
+            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str(), NULL));
         }
 
         const Il2CppClass* klass = vm::Class::FromIl2CppType(type->type);
@@ -837,8 +853,8 @@ namespace System
         if ((strcmp(klass->namespaze, "System") == 0 && strcmp(klass->name, "TypedReference") == 0))
         {
             std::string message;
-            message + "Could not create array type '" + klass->namespaze + "." + klass->name + "[]'.";
-            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str()));
+            message = std::string("Could not create array type '") + klass->namespaze + "." + klass->name + "[]'.";
+            il2cpp_raise_exception(vm::Exception::GetTypeLoadException(message.c_str(), NULL));
         }
     }
 

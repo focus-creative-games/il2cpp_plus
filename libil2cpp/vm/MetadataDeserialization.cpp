@@ -28,7 +28,6 @@ Il2CppEventDefinition DeserializeEventDefinition(const char* ptr, const Serializ
             ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // add
             ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // remove
             ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // raise
-            Read<uint32_t>(ptr), // token
     };
 }
 
@@ -39,7 +38,6 @@ Il2CppPropertyDefinition DeserializePropertyDefinition(const char* ptr, const Se
             ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // get
             ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // set
             Read<uint32_t>(ptr), // attrs
-            Read<uint32_t>(ptr), // token
     };
 }
 
@@ -49,15 +47,12 @@ Il2CppMethodDefinition DeserializeMethodDefinition(const Il2CppMetadataMethodDef
     return Il2CppMethodDefinition {
             Read<StringIndex>(ptr), // nameIndex
             ReadIndex<TypeDefinitionIndex>(ptr, sizes.typeDefinitionIndex), // declaringType
-            ReadIndex<TypeIndex>(ptr, sizes.typeIndex), // returnType
-            Read<uint32_t>(ptr), // returnParameterToken
             ReadIndex<ParameterIndex>(ptr, sizes.parameterIndex), // parameterStart
             ReadIndex<GenericContainerIndex>(ptr, sizes.genericContainerIndex), // genericContainerIndex
-            Read<uint32_t>(ptr), // token
             Read<uint16_t>(ptr), // flags
             Read<uint16_t>(ptr), // iflags
             Read<uint16_t>(ptr), // slot
-            Read<uint16_t>(ptr), // parameterCount
+            Read<int32_t>(ptr), // methodSigOffset
     };
 }
 
@@ -92,8 +87,6 @@ Il2CppParameterDefinition DeserializeParameterDefinition(const char* ptr, const 
 {
     return Il2CppParameterDefinition {
             Read<StringIndex>(ptr), // nameIndex
-            Read<uint32_t>(ptr), // token
-            ReadIndex<TypeIndex>(ptr, sizes.typeIndex), // typeIndex
     };
 }
 
@@ -102,7 +95,6 @@ Il2CppFieldDefinition DeserializeFieldDefinition(const char* ptr, const Serializ
     return Il2CppFieldDefinition {
             Read<StringIndex>(ptr), // nameIndex
             ReadIndex<TypeIndex>(ptr, sizes.typeIndex), // typeIndex
-            Read<uint32_t>(ptr), // token
     };
 }
 
@@ -150,15 +142,23 @@ Il2CppTypeDefinition DeserializeTypeDefinition(const Il2CppMetadataTypeHandle ha
             Read<uint16_t>(ptr), // interface_offsets_count
 
             Read<uint32_t>(ptr), // bitfield
-            Read<uint32_t>(ptr), // token
     };
 }
 
-Il2CppInlineArrayLength DeserializeInlineArrayLength(const char* ptr, const SerializedIndexSizes& sizes)
+Il2CppTypeIndexAndLength DeserializeTypeIndexAndLength(const char* ptr, const SerializedIndexSizes& sizes)
 {
-    return Il2CppInlineArrayLength {
+    return Il2CppTypeIndexAndLength {
             ReadIndex<TypeIndex>(ptr, sizes.typeIndex), // typeIndex
             Read<int32_t>(ptr), // length
+    };
+}
+
+Il2CppGeneratedMethodTypeInfo DeserializeGeneratedMethodTypeInfo(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppGeneratedMethodTypeInfo {
+            ReadIndex<TypeDefinitionIndex>(ptr, sizes.typeDefinitionIndex), // typeIndex
+            ReadIndex<MethodIndex>(ptr, sizes.methodIndex),                 // generatedMethodStart
+            Read<uint32_t>(ptr),                                           // generatedMethodCount
     };
 }
 
@@ -187,6 +187,17 @@ Il2CppImageDefinition DeserializeImageDefinition(const char* ptr, const Serializ
 
             Read<CustomAttributeIndex>(ptr), // customAttributeStart
             Read<uint32_t>(ptr), // customAttributeCount
+
+            Read<uint32_t>(ptr), // invokerIndicesStart
+            Read<uint32_t>(ptr), // rgctxRangesStart
+            Read<uint32_t>(ptr), // rgctxRangesCount
+            ReadIndex<uint32_t>(ptr, sizes.typeDefinitionIndex), // staticConstructorStart
+            Read<uint32_t>(ptr), // staticConstructorCount
+
+            Read<FieldIndex>(ptr), // fieldStart
+            Read<PropertyIndex>(ptr), // propertyStart
+            Read<EventIndex>(ptr), // eventStart
+            ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // methodStart
     };
 }
 
@@ -221,5 +232,49 @@ Il2CppWindowsRuntimeTypeNamePair DeserializeWindowsRuntimeTypeNamePair(const cha
     return Il2CppWindowsRuntimeTypeNamePair {
             Read<StringIndex>(ptr), // nameIndex
             ReadIndex<TypeIndex>(ptr, sizes.typeIndex), // typeIndex
+    };
+}
+
+Il2CppMethodSpecOnGenericType DeserializeMethodSpecOnGenericType(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppMethodSpecOnGenericType {
+            ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // methodDefinitionIndex
+            ReadIndex<GenericInstIndex>(ptr, sizes.genericInstIndex), // classIndexIndex
+    };
+}
+
+Il2CppGenericMethodSpecOnType DeserializeGenericMethodSpecOnType(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppGenericMethodSpecOnType {
+            ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // methodDefinitionIndex
+            ReadIndex<GenericInstIndex>(ptr, sizes.genericInstIndex), // methodIndexIndex
+    };
+}
+
+Il2CppMethodSpec DeserializeMethodSpec(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppMethodSpec {
+            ReadIndex<MethodIndex>(ptr, sizes.methodIndex), // methodDefinitionIndex
+            ReadIndex<GenericInstIndex>(ptr, sizes.genericInstIndex), // classIndexIndex
+            ReadIndex<GenericInstIndex>(ptr, sizes.genericInstIndex), // methodIndexIndex
+    };
+}
+
+Il2CppGenericMethodFunctionsDefinitions DeserializeGenericMethodFunctionsDefinitions(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppGenericMethodFunctionsDefinitions {
+            ReadIndex<GenericMethodIndex>(ptr, sizes.genericMethodIndex), // genericMethodIndex
+            ReadIndex<MethodIndex>(ptr, sizes.methodPointerTableIndex), // methodIndex
+            ReadIndex<MethodIndex>(ptr, sizes.invokerTableIndex), // invokerIndex
+    };
+}
+
+Il2CppGenericMethodFunctionsDefinitionsWithAdjustor DeserializeGenericMethodFunctionsDefinitionsWithAdjustor(const char* ptr, const SerializedIndexSizes& sizes)
+{
+    return Il2CppGenericMethodFunctionsDefinitionsWithAdjustor {
+            ReadIndex<GenericMethodIndex>(ptr, sizes.genericMethodIndex), // genericMethodIndex
+            ReadIndex<MethodIndex>(ptr, sizes.methodPointerTableIndex), // methodIndex
+            ReadIndex<MethodIndex>(ptr, sizes.invokerTableIndex), // invokerIndex
+            ReadIndex<MethodIndex>(ptr, sizes.adjustorThunkIndex), // adjustorThunkIndex
     };
 }

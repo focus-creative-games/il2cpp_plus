@@ -14,6 +14,8 @@
 #include "vm-utils/DebugSymbolReader.h"
 #include "vm-utils/Debugger.h"
 
+#include "hybridclr/interop/HybridClrApi.h"
+
 #include <map>
 #include <cstdio>
 
@@ -115,7 +117,9 @@ namespace vm
     public:
         inline const StackFrames* GetStackFrames()
         {
-            return GetStackFramesRaw();
+            StackFrames* stackFrames = GetStackFramesRaw();
+            hybridclr::interop::HybridClrApi::SetupInterpreterFramesDebugInfo(*stackFrames);
+            return stackFrames;
         }
 
         inline const StackFrames* GetCachedStackFrames(int32_t depth, const void* stackPointer)
@@ -261,6 +265,7 @@ namespace vm
             stackFrames->clear();
 
             os::StackTrace::WalkStack(&NativeMethodStack::GetStackFramesCallback, stackFrames, os::StackTrace::kFirstCalledToLastCalled);
+            hybridclr::interop::HybridClrApi::AppendInterpreterFrames(*stackFrames);
 
             return stackFrames;
         }
@@ -472,7 +477,7 @@ namespace vm
         apcContext.depth = depth;
         apcContext.frame = &frame;
 
-#if MONO_NET8_BCL
+#if MONO_NET_BCL
         thread->handle->QueueUserAPC(GetThreadFrameAtCallback, &apcContext);
 #else
         thread->GetInternalThread()->handle->QueueUserAPC(GetThreadFrameAtCallback, &apcContext);
@@ -501,7 +506,7 @@ namespace vm
         apcContext.callback = callback;
         apcContext.userContext = context;
 
-#if MONO_NET8_BCL
+#if MONO_NET_BCL
         thread->handle->QueueUserAPC(WalkThreadFrameStackCallback, &apcContext);
 #else
         thread->GetInternalThread()->handle->QueueUserAPC(WalkThreadFrameStackCallback, &apcContext);
@@ -523,7 +528,7 @@ namespace vm
 #if IL2CPP_ENABLE_STACKTRACES
         GetThreadStackDepthContext apcContext;
 
-#if MONO_NET8_BCL
+#if MONO_NET_BCL
         thread->handle->QueueUserAPC(GetThreadStackDepthCallback, &apcContext);
 #else
         thread->GetInternalThread()->handle->QueueUserAPC(GetThreadStackDepthCallback, &apcContext);
@@ -550,7 +555,7 @@ namespace vm
         GetThreadTopFrameContext apcContext;
         apcContext.frame = &frame;
 
-#if MONO_NET8_BCL
+#if MONO_NET_BCL
         thread->handle->QueueUserAPC(GetThreadTopFrameCallback, &apcContext);
 #else
         thread->GetInternalThread()->handle->QueueUserAPC(GetThreadTopFrameCallback, &apcContext);
