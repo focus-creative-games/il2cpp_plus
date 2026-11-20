@@ -1177,6 +1177,7 @@ namespace vm
                 }
 
                 newMethod->isInterpterImpl = hybridclr::interpreter::InterpreterModule::IsImplementsByInterpreter(newMethod);
+                newMethod->isInterpterImplAndILBody = newMethod->isInterpterImpl != 0 && hybridclr::metadata::IsImplILBody(newMethod);
 
                 klass->methods[index] = newMethod;
 

@@ -440,7 +440,7 @@ namespace vm
             return reinterpret_cast<intptr_t>(d->delegate_trampoline);
 
         const MethodInfo* method = d->method;
-        if (method && hybridclr::metadata::IsInterpreterImplement(method))
+        if (method && hybridclr::metadata::IsInterpreterImplementMayWithoutILBody(method))
         {
             Il2CppCallConvention callConvention = GetDelegateCallConvention(d);
             return reinterpret_cast<intptr_t>(hybridclr::interpreter::InterpreterModule::GetReversePInvokeWrapper(d->method->klass->image, method, callConvention));
