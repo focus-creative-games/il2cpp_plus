@@ -399,6 +399,7 @@ namespace metadata
             }
             newMethod->initInterpCallMethodPointer = 1;
             newMethod->isInterpterImpl = 1;
+            newMethod->isInterpterImplAndILBody = hybridclr::metadata::IsImplILBody(newMethod);
         }
         else if (newMethod->methodPointer != AnUnresolvedCallStubWasNotFound && newMethod->methodPointer != (Il2CppMethodPointer)AnUnresolvedCallStubWasNotFoundValueType)
         {
