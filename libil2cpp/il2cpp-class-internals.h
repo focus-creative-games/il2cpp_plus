@@ -354,6 +354,7 @@ typedef struct MethodInfo
     // ==={{ hybridclr
     uint8_t initInterpCallMethodPointer : 1;
     uint8_t isInterpterImpl : 1;
+    uint8_t isInterpterImplAndILBody : 1;
     void* interpData;
     Il2CppMethodPointer methodPointerCallByInterp;
     Il2CppMethodPointer virtualMethodPointerCallByInterp;
