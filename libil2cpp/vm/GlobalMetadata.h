@@ -176,7 +176,6 @@ namespace vm
         static TypeDefinitionIndex GetIndexForTypeDefinitionInternal(const Il2CppMetadataTypeHandle typeHandle);
         static TypeDefinitionIndex GetIndexForTypeDefinition(const Il2CppClass* klass);
         static const Il2CppGenericContainer* GetGenericContainerFromIndex(GenericContainerIndex index);
-        static const Il2CppParameterDefinition GetParameterDefinitionFromIndex(const Il2CppImage* image, const ParameterIndex index);
         static const Il2CppParameterDefinition GetParameterDefinitionFromIndex(const Il2CppMethodDefinition& methodDef, const ParameterIndex index);
         static const Il2CppType* GetInterfaceFromOffset(const Il2CppMetadataTypeHandle typeHandle, TypeInterfaceIndex offset);
         static Il2CppInterfaceOffsetInfo GetInterfaceOffsetInfo(const Il2CppMetadataTypeHandle typeHandle, TypeInterfaceOffsetIndex index);

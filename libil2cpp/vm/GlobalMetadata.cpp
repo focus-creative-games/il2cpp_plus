@@ -190,12 +190,9 @@ static const Il2CppPropertyDefinition* GetPropertyDefinitionFromIndex(const Il2C
     return properties + index;
 }
 
-const Il2CppParameterDefinition il2cpp::vm::GlobalMetadata::GetParameterDefinitionFromIndex(const Il2CppImage* image, const ParameterIndex index)
+static const Il2CppParameterDefinition GetParameterDefinitionFromIndex(const Il2CppImage* image, const ParameterIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterImage(image))
-    {
-        return hybridclr::metadata::MetadataModule::GetParameterDefinitionFromIndex(image, index);
-    }
+    IL2CPP_ASSERT(!hybridclr::metadata::IsInterpreterImage(image));
     const auto numParameters = s_GlobalMetadataHeader->parameters.count;
     const auto parameterSize = s_GlobalMetadataHeader->parameters.size / numParameters;
     IL2CPP_ASSERT(index >= 0 && index < numParameters);
@@ -1349,7 +1346,7 @@ Il2CppMetadataParameterInfo il2cpp::vm::GlobalMetadata::GetParameterInfo(const I
 
     IL2CPP_ASSERT(paramIndex >= 0 && paramIndex < methodDefinition.parameterCount);
 
-    const Il2CppParameterDefinition parameterDefinition = GetParameterDefinitionFromIndex(klass->image, methodDefinition.parameterStart + paramIndex);
+    const Il2CppParameterDefinition parameterDefinition = GetParameterDefinitionFromIndex(methodDefinition, methodDefinition.parameterStart + paramIndex);
 
     return {
             GetStringFromIndex(parameterDefinition.nameIndex),
