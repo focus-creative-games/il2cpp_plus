@@ -1,3 +1,4 @@
+#include "il2cpp-api-types.h"
 #include "il2cpp-config.h"
 #include "metadata/GenericMetadata.h"
 #include "metadata/GenericMethod.h"
@@ -10,6 +11,7 @@
 #include "vm/Class.h"
 #include "vm/Exception.h"
 #include "vm/GenericClass.h"
+#include "vm/GlobalMetadataFileInternals.h"
 #include "vm/MetadataAlloc.h"
 #include "vm/MetadataCache.h"
 #include "vm/MetadataLock.h"
@@ -21,11 +23,12 @@
 #include "il2cpp-class-internals.h"
 #include "il2cpp-runtime-metadata.h"
 #include "il2cpp-runtime-stats.h"
-#include <string>
 
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/metadata/MetadataModule.h"
-#include "hybridclr/interpreter/InterpreterModule.h"
+#include "hybridclr/interop/HybridClrApi.h"
+
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 using il2cpp::metadata::GenericMetadata;
 using il2cpp::metadata::GenericSharing;
@@ -128,6 +131,17 @@ namespace metadata
     static void AnUnresolvedCallStubWasNotFoundValueType(void* obj)
     {
         vm::Exception::Raise(vm::Exception::GetExecutionEngineException("An unresolved indirect call to a value type failed"));
+    }
+    
+
+    Il2CppMethodPointer Public_GetAnUnresolvedCallStubWasNotFound()
+    {
+        return AnUnresolvedCallStubWasNotFound;
+    }
+
+    Il2CppMethodPointer Public_GetAnUnresolvedCallStubWasNotFoundValueType()
+    {
+        return reinterpret_cast<Il2CppMethodPointer>(AnUnresolvedCallStubWasNotFoundValueType);
     }
 
     static void AGenericMethodWhichIsTooDeeplyNestedWasInvoked()
@@ -307,16 +321,15 @@ namespace metadata
             newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
         }
 
-        bool isInterpMethod = hybridclr::metadata::IsInterpreterMethod(newMethod);
+        ++il2cpp_runtime_stats.inflated_method_count;
+        
+        bool isInterpMethod = hybridclr::interop::HybridClrApi::IsInterpreterMethod(newMethod);
         if (!isInterpMethod)
         {
             newMethod->has_full_generic_sharing_signature = hasFullGenericSharingSignature;
         }
 
-        ++il2cpp_runtime_stats.inflated_method_count;
-
-        bool indirectCallViaInvokers = il2cpp::vm::Method::HasFullGenericSharingSignature(newMethod);
-        if (indirectCallViaInvokers)
+        if (il2cpp::vm::Method::HasFullGenericSharingSignature(newMethod))
         {
             // The method has a full generic sharing signature - that is it a fully shared method an has any fully shared parameter types or return type,
             // then its signature doesn't match the expected signature
@@ -339,10 +352,6 @@ namespace metadata
             {
                 newMethod->methodPointer = stubs.methodPointer;
                 newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
-                if (!newMethod->methodPointer && newMethod->virtualMethodPointer && sharedMethodInfo->rawDirectMethodPointer == sharedMethodInfo->rawVirtualMethodPointer)
-                {
-                    newMethod->methodPointer = newMethod->virtualMethodPointer;
-                }
             }
             else
             {
@@ -369,44 +378,64 @@ namespace metadata
                 }
             }
         }
+        
+
+        bool hasAdjustorThunk = hybridclr::interop::HybridClrApi::HasAdjustorThunk(newMethod);
+        if (isInterpMethod)
+        {
+            newMethod->methodPointer = hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(newMethod, false);
+            newMethod->isMethodPointerImplementedByInterp = 1;
+            newMethod->virtualMethodPointer = hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(newMethod, hasAdjustorThunk);
+            //newMethod->isVirtualMethodPointerImplementedByInterp = 1;
+            newMethod->invoker_method = hybridclr::interop::HybridClrApi::GetInterpreterMethodInvoker(newMethod);
+            //newMethod->hasTryImplementedByInterp = 1;
+        }
         else
         {
-            newMethod->methodPointerCallByInterp = newMethod->methodPointer;
-            newMethod->virtualMethodPointerCallByInterp = newMethod->virtualMethodPointer;
-        }
-
-        bool isAotImplByInterp = hybridclr::metadata::MetadataModule::IsImplementedByInterpreter(newMethod);
-        bool isAdjustorThunkMethod = IS_CLASS_VALUE_TYPE(newMethod->klass) && hybridclr::metadata::IsInstanceMethod(newMethod);
-        if (isInterpMethod || (isAotImplByInterp && (newMethod->methodPointer == nullptr || newMethod->methodPointer == AnUnresolvedCallStubWasNotFound || newMethod->methodPointer == (Il2CppMethodPointer)AnUnresolvedCallStubWasNotFoundValueType)))
-        {
-            newMethod->invoker_method = hybridclr::interpreter::InterpreterModule::GetMethodInvoker(newMethod);
-            newMethod->methodPointer = newMethod->methodPointerCallByInterp = hybridclr::interpreter::InterpreterModule::GetMethodPointer(newMethod);
-            newMethod->virtualMethodPointer = newMethod->virtualMethodPointerCallByInterp = isAdjustorThunkMethod ?
-                hybridclr::interpreter::InterpreterModule::GetAdjustThunkMethodPointer(newMethod) :
-                (newMethod->methodPointerCallByInterp != hybridclr::interpreter::InterpreterModule::NotSupportNative2Managed ?
-                    newMethod->methodPointerCallByInterp : hybridclr::interpreter::InterpreterModule::NotSupportAdjustorThunk);
-            if (indirectCallViaInvokers)
+            bool canAotGenericImplementAsInterpreterMethod = hybridclr::interop::HybridClrApi::CanAotGenericImplementAsInterpreterMethod(newMethod);
+            if (!hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer))
             {
-                FullySharedGenericMethodInfo* sharedMethodInfo = reinterpret_cast<FullySharedGenericMethodInfo*>(newMethod);
-                if (!hybridclr::interpreter::InterpreterModule::HasImplementCallNative2Managed(newMethod))
+                if (!hasAdjustorThunk && hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer))
                 {
-                    newMethod->methodPointer = newMethod->methodPointerCallByInterp = sharedMethodInfo->rawDirectMethodPointer;
+                    newMethod->methodPointer = newMethod->virtualMethodPointer;
                 }
-                if (!hybridclr::interpreter::InterpreterModule::HasImplementCallVirtualNative2Managed(newMethod))
+                else if (canAotGenericImplementAsInterpreterMethod)
                 {
-                    newMethod->virtualMethodPointer = newMethod->virtualMethodPointerCallByInterp = sharedMethodInfo->rawVirtualMethodPointer;
+                    newMethod->methodPointer = hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(newMethod, false);
+                    newMethod->isMethodPointerImplementedByInterp = 1;
+                }
+                else if (!newMethod->methodPointer)
+                {
+                    newMethod->methodPointer = (Il2CppMethodPointer)AnUnresolvedCallStubWasNotFoundValueType;
                 }
             }
-            newMethod->initInterpCallMethodPointer = 1;
-            newMethod->isInterpterImpl = 1;
-            newMethod->isInterpterImplAndILBody = hybridclr::metadata::IsImplILBody(newMethod);
+            if (!hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer))
+            {
+                if (!hasAdjustorThunk && hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer))
+                {
+                    newMethod->virtualMethodPointer = newMethod->methodPointer;
+                }
+                else if (canAotGenericImplementAsInterpreterMethod)
+                {
+                    newMethod->virtualMethodPointer = hybridclr::interop::HybridClrApi::GetAot2InterpreterMethodPointer(newMethod, hasAdjustorThunk);
+                    //newMethod->isVirtualMethodPointerImplementedByInterp = 1;
+                }
+                else if (!newMethod->virtualMethodPointer)
+                {
+                    newMethod->virtualMethodPointer = reinterpret_cast<Il2CppMethodPointer>(AnUnresolvedCallStubWasNotFound);
+                }
+            }
+            if (!hybridclr::interop::HybridClrApi::IsValidMethodInvoker(newMethod->invoker_method) && canAotGenericImplementAsInterpreterMethod)
+            {
+                newMethod->invoker_method = hybridclr::interop::HybridClrApi::GetInterpreterMethodInvoker(newMethod);
+            }
+            newMethod->isMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer);
+            //newMethod->isVirtualMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer);
+            //if ((newMethod->isMethodPointerValid && newMethod->isVirtualMethodPointerValid) || canAotGenericImplementAsInterpreterMethod)
+            //{
+            //    newMethod->hasTryImplementedByInterp = 1;
+            //}
         }
-        else if (newMethod->methodPointer != AnUnresolvedCallStubWasNotFound && newMethod->methodPointer != (Il2CppMethodPointer)AnUnresolvedCallStubWasNotFoundValueType)
-        {
-            newMethod->methodPointerCallByInterp = newMethod->methodPointer;
-            newMethod->virtualMethodPointerCallByInterp = newMethod->virtualMethodPointer;
-        }
-        // IL2CPP_ASSERT(!indirectCallViaInvokers || !isAdjustorThunkMethod || newMethod->methodPointerCallByInterp != newMethod->virtualMethodPointerCallByInterp);
 
         // If we are a default interface method on a generic instance interface we need to ensure that the interfaces rgctx is inflated
         if (Method::IsDefaultInterfaceMethodOnGenericInstance(newMethod))

@@ -685,25 +685,26 @@ namespace vm
         return FromNameMsg(Image::GetCorlib(), "System.IO", "FileNotFoundException", msg);
     }
 
-    Il2CppException* Exception::GetStackOverflowException(const char* msg)
+    Il2CppException* Public_GetStackOverflowException(const char* msg)
     {
-        return FromNameMsg(Image::GetCorlib(), "System", "StackOverflowException", msg);
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "StackOverflowException", msg);
     }
 
-    Il2CppException* Exception::GetBadImageFormatException(const char* msg)
+    Il2CppException* Public_GetBadImageFormatException(const char* msg)
     {
-        return FromNameMsg(Image::GetCorlib(), "System", "BadImageFormatException", msg);
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "BadImageFormatException", msg);
     }
 
-    Il2CppException* Exception::GetMissingFieldException(const char* msg)
+    Il2CppException* Public_GetMissingFieldException(const char* msg)
     {
-        return FromNameMsg(Image::GetCorlib(), "System", "MissingFieldException", msg);
+        return Exception::FromNameMsg(Image::GetCorlib(), "System", "MissingFieldException", msg);
     }
 
     Il2CppException* Exception::GetCustomAttributeFormatException(const char* msg)
     {
         return FromNameMsg(Image::GetCorlib(), "System.Reflection", "CustomAttributeFormatException", msg);
     }
+
     void Exception::StoreExceptionInfo(Il2CppException* ex, Il2CppString* exceptionString)
     {
         // To do: try retrieving IRestrictedErrorInfo here

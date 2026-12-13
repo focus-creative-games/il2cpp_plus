@@ -39,17 +39,14 @@
 #include "utils/InitOnce.h"
 #include "utils/StringUtils.h"
 #include "utils/HashUtils.h"
+
+#include "hybridclr/interop/HybridClrApi.h"
+
 #include <string>
 #include <memory.h>
 #include <algorithm>
 #include <limits>
 #include <stdarg.h>
-
-#include <set>
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/interpreter/Engine.h"
-#include "hybridclr/interpreter/Interpreter.h"
-#include "hybridclr/interpreter/InterpreterModule.h"
 
 namespace il2cpp
 {
@@ -264,6 +261,8 @@ namespace vm
 
         klass->instance_size = sizeof(void*);
         klass->stack_slot_size = sizeof(void*);
+        // I don't known why this is -1, but it causes some problems, so we set it to 0
+        // klass->thread_static_fields_size = -1;
         klass->thread_static_fields_size = 0;
         klass->native_size = -1;
         klass->size_inited = true;
@@ -1131,6 +1130,7 @@ namespace vm
             MethodInfo* newMethod = methods;
 
             MethodIndex end = klass->method_count;
+            bool isInterpreterKlass = hybridclr::interop::HybridClrApi::IsInterpreterKlass(klass);
 
             for (MethodIndex index = 0; index < end; ++index)
             {
@@ -1150,9 +1150,6 @@ namespace vm
                 if (newMethod->virtualMethodPointer == NULL)
                     newMethod->virtualMethodPointer = newMethod->methodPointer;
 
-                newMethod->methodPointerCallByInterp = newMethod->methodPointer;
-                newMethod->virtualMethodPointerCallByInterp = newMethod->virtualMethodPointer;
-                newMethod->initInterpCallMethodPointer = 1;
                 newMethod->klass = klass;
                 newMethod->return_type = methodInfo.return_type;
 
@@ -1189,9 +1186,12 @@ namespace vm
                     newMethod->methodPointer = stubs.methodPointer;
                     newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
                 }
+                newMethod->isMethodPointerImplementedByInterp = isInterpreterKlass;
+                //newMethod->isVirtualMethodPointerImplementedByInterp = isInterpreterKlass;
+                newMethod->isMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer);
+                //newMethod->isVirtualMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer);
+                //newMethod->hasTryImplementedByInterp = 1;
 
-                newMethod->isInterpterImpl = hybridclr::interpreter::InterpreterModule::IsImplementsByInterpreter(newMethod);
-                newMethod->isInterpterImplAndILBody = newMethod->isInterpterImpl != 0 && hybridclr::metadata::IsImplILBody(newMethod);
 
                 klass->methods[index] = newMethod;
 
@@ -2175,43 +2175,30 @@ namespace vm
             }
 
             klass = Image::FromTypeNameParseInfo(image, info, searchFlags & kTypeSearchFlagIgnoreCase);
-            if (klass)
+
+            if (!klass && !dontUseExecutingImage)
             {
-                return klass;
-            }
-            hybridclr::interpreter::MachineState& state = hybridclr::interpreter::InterpreterModule::GetCurrentThreadMachineState();
-            const hybridclr::interpreter::InterpFrame* frame = state.GetTopFrame();
-            if (frame)
-            {
-                const Il2CppImage* interpImage = frame->method->klass->image;
-                if (interpImage != image)
+                const Il2CppImage* constructingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentConstructingCustomAttribute();
+                if (constructingImage && constructingImage != image)
                 {
-                    klass = Image::FromTypeNameParseInfo(interpImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                    if (klass)
+                    klass = Image::FromTypeNameParseInfo(constructingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
+                }
+                if (!klass)
+                {
+                    const Il2CppImage* executingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentExecutingImage();
+                    if (executingImage && executingImage != image && executingImage != constructingImage)
                     {
-                        return klass;
+                        klass = Image::FromTypeNameParseInfo(executingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
                     }
                 }
             }
-            const  Il2CppImage* interpImage = state.GetTopExecutingImage();
-            if (interpImage)
-            {
-                klass = Image::FromTypeNameParseInfo(interpImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                if (klass)
-                {
-                    return klass;
-                }
-            }
 
-            // First, try mscorlib            if (klass == NULL && image != Image::GetCorlib())
-            klass = Image::FromTypeNameParseInfo(Image::GetCorlib(), info, searchFlags & kTypeSearchFlagIgnoreCase);
-            if (klass)
-            {
-                return klass;
-            }
+            // First, try mscorlib
+            if (klass == NULL && image != Image::GetCorlib())
+                klass = Image::FromTypeNameParseInfo(Image::GetCorlib(), info, searchFlags & kTypeSearchFlagIgnoreCase);
 
             // If we did not find it, now look in all loaded assemblies, except the ones we have tried already.
-            if (!dontUseExecutingImage)
+            if (klass == NULL && !dontUseExecutingImage)
             {
                 for (auto assembly : *Assembly::GetAllAssemblies())
                 {
@@ -2219,8 +2206,8 @@ namespace vm
                     if (currentImage != Image::GetCorlib() && currentImage != image)
                     {
                         klass = Image::FromTypeNameParseInfo(currentImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                        if (klass)
-                            return klass;
+                        if (klass != NULL)
+                            break;
                     }
                 }
             }

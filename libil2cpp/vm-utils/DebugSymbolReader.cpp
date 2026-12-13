@@ -329,6 +329,7 @@ namespace utils
         return s_usym.debugSymbolData != NULL;
         #endif
         */
+        // hybridclr always has debug symbols
         return true;
     }
 } /* namespace utils */
