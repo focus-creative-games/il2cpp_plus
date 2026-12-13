@@ -27,8 +27,7 @@
 #include <vector>
 #include <limits>
 
-#include "hybridclr/CommonDef.h"
-
+#include "hybridclr/interop/HybridClrApi.h"
 using namespace il2cpp::vm;
 using il2cpp::os::FastAutoLock;
 using il2cpp::utils::StringUtils;
@@ -101,7 +100,7 @@ namespace metadata
 
     typedef vector<GenericArrayMethod> GenericArrayMethods;
     static GenericArrayMethods s_GenericArrayMethods;
-    static Il2CppHashMap<const char*, const MethodInfo*, hybridclr::CStringHash, hybridclr::CStringEqualTo> s_GenericArrayMethodsMap;
+    static Il2CppHashMap<const char*, const MethodInfo*, hybridclr::utils::CStringHash, hybridclr::utils::CStringEqualTo> s_GenericArrayMethodsMap;
 
     static size_t GetArrayGenericMethodsCount();
     static void PopulateArrayGenericMethods(Il2CppClass* klass, uint16_t offset);

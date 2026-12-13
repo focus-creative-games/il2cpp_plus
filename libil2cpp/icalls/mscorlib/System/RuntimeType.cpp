@@ -25,6 +25,8 @@
 #include "vm/String.h"
 #include "vm/Type.h"
 
+#include "hybridclr/interop/Il2CppApi.h"
+
 #include <vector>
 #include <set>
 
@@ -809,7 +811,7 @@ namespace System
         return il2cpp::vm::String::NewWrapper(name.c_str());
     }
 
-    std::string RuntimeType::getFullName2(Il2CppReflectionRuntimeType* _type, bool full_name, bool assembly_qualified)
+    std::string Public_getFullName(Il2CppReflectionRuntimeType* _type, bool full_name, bool assembly_qualified)
     {
         Il2CppTypeNameFormat format;
 
@@ -820,7 +822,7 @@ namespace System
         else
             format = IL2CPP_TYPE_NAME_FORMAT_REFLECTION;
 
-        return std::string(vm::Type::GetName(_type->type.type, format));
+        return vm::Type::GetName(_type->type.type, format);
     }
 
     Il2CppReflectionType* RuntimeType::get_DeclaringType(Il2CppReflectionRuntimeType* _this)

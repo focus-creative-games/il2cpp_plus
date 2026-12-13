@@ -5,11 +5,11 @@
 #include "PlatformInvoke.h"
 #include "Exception.h"
 #include "MetadataCache.h"
+#include "hybridclr/interop/HybridClrApi.h"
 #include "Method.h"
 #include "Object.h"
 #include "Runtime.h"
 #include "Type.h"
-#include "Reflection.h"
 
 #include "gc/WriteBarrier.h"
 #include "os/LibraryLoader.h"
@@ -17,10 +17,6 @@
 #include "utils/Memory.h"
 #include "utils/StringUtils.h"
 #include "vm-utils/VmStringUtils.h"
-
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/metadata/MetadataModule.h"
-#include "hybridclr/interpreter/InterpreterModule.h"
 
 #include <stdint.h>
 #include <algorithm>
@@ -397,39 +393,6 @@ namespace vm
         return typeNameList;
     }
 
-    static Il2CppCallConvention GetDelegateCallConvention(Il2CppDelegate* d)
-    {
-        const Il2CppImage* image = d->object.klass->image;
-
-        Il2CppMetadataCustomAttributeHandle customAttributeHandle = MetadataCache::GetCustomAttributeTypeToken(image, d->object.klass->token);
-        if (!customAttributeHandle)
-        {
-            return IL2CPP_CALL_DEFAULT;
-        }
-
-        static Il2CppClass* umanagedFunctionPointerAttributeClass = nullptr;
-
-        if (umanagedFunctionPointerAttributeClass == nullptr)
-        {
-            umanagedFunctionPointerAttributeClass = Class::FromName(il2cpp_defaults.corlib, "System.Runtime.InteropServices", "UnmanagedFunctionPointerAttribute");
-            if (umanagedFunctionPointerAttributeClass == nullptr)
-            {
-                return IL2CPP_CALL_DEFAULT;
-            }
-        }
-
-        Il2CppObject* customAttribute = il2cpp::vm::Reflection::GetCustomAttribute(customAttributeHandle, umanagedFunctionPointerAttributeClass);
-
-        if (!customAttribute)
-        {
-            return IL2CPP_CALL_DEFAULT;
-        }
-
-        int32_t callConv = *(int32_t*)(customAttribute + 1);
-        IL2CPP_ASSERT(callConv >= 1 && callConv <= 5);
-        return (Il2CppCallConvention)(callConv - 1);
-    }
-
 #if !IL2CPP_TINY
     intptr_t PlatformInvoke::MarshalDelegate(Il2CppDelegate* d)
     {
@@ -440,11 +403,8 @@ namespace vm
             return reinterpret_cast<intptr_t>(d->delegate_trampoline);
 
         const MethodInfo* method = d->method;
-        if (method && hybridclr::metadata::IsInterpreterImplementMayWithoutILBody(method))
-        {
-            Il2CppCallConvention callConvention = GetDelegateCallConvention(d);
-            return reinterpret_cast<intptr_t>(hybridclr::interpreter::InterpreterModule::GetReversePInvokeWrapper(d->method->klass->image, method, callConvention));
-        }
+        if (method && method->isMethodPointerImplementedByInterp)
+            return reinterpret_cast<intptr_t>(hybridclr::interop::HybridClrApi::GetReversePInvokeWrapperForDelegate(d));
 
         Il2CppMethodPointer reversePInvokeWrapper = MetadataCache::GetReversePInvokeWrapper(d->method->klass->image, d->method);
         if (reversePInvokeWrapper == NULL)

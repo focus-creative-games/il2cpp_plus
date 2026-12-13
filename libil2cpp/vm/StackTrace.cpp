@@ -14,10 +14,10 @@
 #include "vm-utils/DebugSymbolReader.h"
 #include "vm-utils/Debugger.h"
 
+#include "hybridclr/interop/HybridClrApi.h"
+
 #include <map>
 #include <cstdio>
-
-#include "hybridclr/interpreter/InterpreterModule.h"
 
 namespace il2cpp
 {
@@ -118,7 +118,7 @@ namespace vm
         inline const StackFrames* GetStackFrames()
         {
             StackFrames* stackFrames = GetStackFramesRaw();
-            hybridclr::interpreter::InterpreterModule::GetCurrentThreadMachineState().SetupFramesDebugInfo(stackFrames);
+            hybridclr::interop::HybridClrApi::SetupInterpreterFramesDebugInfo(*stackFrames);
             return stackFrames;
         }
 
@@ -265,8 +265,7 @@ namespace vm
             stackFrames->clear();
 
             os::StackTrace::WalkStack(&NativeMethodStack::GetStackFramesCallback, stackFrames, os::StackTrace::kFirstCalledToLastCalled);
-
-            hybridclr::interpreter::InterpreterModule::GetCurrentThreadMachineState().CollectFrames(stackFrames);
+            hybridclr::interop::HybridClrApi::AppendInterpreterFrames(*stackFrames);
 
             return stackFrames;
         }

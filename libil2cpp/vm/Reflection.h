@@ -37,13 +37,6 @@ namespace il2cpp
 {
 namespace vm
 {
-
-    struct ReflectionObjInfo
-    {
-        const Il2CppImage* image;
-        uint32_t token;
-    };
-
     class LIBIL2CPP_CODEGEN_API Reflection
     {
 // exported
@@ -80,7 +73,6 @@ namespace vm
 
         static void ClearStatics();
 
-        static ReflectionObjInfo GetImageOfReflectionObject(Il2CppObject* obj);
 // internal
     public:
         static void Initialize();
@@ -93,6 +85,8 @@ namespace vm
     private:
         static bool HasAttribute(Il2CppReflectionParameter *parameter, Il2CppClass* attributeClass);
         static bool HasAttribute(const il2cpp::metadata::CustomAttributeDataReader& reader, Il2CppClass* attributeClass);
+
+        public:
         static Il2CppArray* GetCustomAttrsInfo(const il2cpp::metadata::CustomAttributeDataReader& reader, Il2CppClass* attributeClass);
     };
 } /* namespace vm */
