@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "il2cpp-config.h"
 
 namespace il2cpp
 {
@@ -25,7 +26,7 @@ namespace utils
             m_count++;
         }
 
-#if HYBRIDCLR_UNITY_VERSION >= 20220311
+#if HYBRIDCLR_IL2CPP_ACTIVE_EXCEPTION_POP_WITH_RET
         T pop()
         {
             IL2CPP_ASSERT(!empty());

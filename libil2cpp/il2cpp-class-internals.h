@@ -356,14 +356,12 @@ typedef struct MethodInfo
     uint8_t wrapper_type : 1; /* always zero (MONO_WRAPPER_NONE) needed for the debugger */
     uint8_t has_full_generic_sharing_signature : 1;
 
-    // ==={{ hybridclr
-    uint8_t initInterpCallMethodPointer : 1;
-    uint8_t isInterpterImpl : 1;
-    uint8_t isInterpterImplAndILBody : 1;
+    uint8_t hasTryImplementedByInterp : 1; // for aot generic method, it means the method has try implemented by interpreter
+    uint8_t isMethodPointerImplementedByInterp : 1; // for aot generic method, it means the method pointer is implemented by interpreter
+    // uint8_t isVirtualMethodPointerImplementedByInterp : 1; // for aot generic method, it means the virtual method pointer is implemented by interpreter
+    uint8_t isMethodPointerValid : 1; // for aot generic method, it means the method pointer is valid
+    // uint8_t isVirtualMethodPointerValid : 1; // for aot generic method, it means the virtual method pointer is valid
     void* interpData;
-    Il2CppMethodPointer methodPointerCallByInterp;
-    Il2CppMethodPointer virtualMethodPointerCallByInterp;
-    // ===}} hybridclr
 } MethodInfo;
 
 typedef struct Il2CppRuntimeInterfaceOffsetPair
@@ -539,6 +537,7 @@ typedef struct Il2CppImage
 
     uint32_t token;
     uint8_t dynamic;
+    bool isInterpreterImage;
 } Il2CppImage;
 
 typedef struct Il2CppAssembly

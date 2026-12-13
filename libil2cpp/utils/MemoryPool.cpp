@@ -83,6 +83,7 @@ namespace utils
     void* MemoryPool::Calloc(size_t count, size_t size)
     {
         void* ret = Malloc(count * size);
+        // return memset(ret, 0, count * size);
         return ret;
     }
 
@@ -90,9 +91,9 @@ namespace utils
     {
         for (RegionList::const_iterator iter = m_Regions.begin(); iter != m_Regions.end(); ++iter)
         {
-			Region* region = *iter;
-			if (data >= region->start && data < region->start + region->size)
-				return true;
+            Region* region = *iter;
+            if (data >= region->start && data < region->start + region->size)
+                return true;
         }
         return false;
     }

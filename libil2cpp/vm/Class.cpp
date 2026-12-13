@@ -39,17 +39,14 @@
 #include "utils/InitOnce.h"
 #include "utils/StringUtils.h"
 #include "utils/HashUtils.h"
+
+#include "hybridclr/interop/HybridClrApi.h"
+
 #include <string>
 #include <memory.h>
 #include <algorithm>
 #include <limits>
 #include <stdarg.h>
-
-#include <set>
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/interpreter/Engine.h"
-#include "hybridclr/interpreter/Interpreter.h"
-#include "hybridclr/interpreter/InterpreterModule.h"
 
 namespace il2cpp
 {
@@ -250,6 +247,8 @@ namespace vm
 
         klass->instance_size = sizeof(void*);
         klass->stack_slot_size = sizeof(void*);
+        // I don't known why this is -1, but it causes some problems, so we set it to 0
+        // klass->thread_static_fields_size = -1;
         klass->thread_static_fields_size = 0;
         klass->native_size = -1;
         klass->size_inited = true;
@@ -488,11 +487,12 @@ namespace vm
         IL2CPP_ASSERT(Class::IsInflated(genericInstanceClass));
         IL2CPP_ASSERT(metadata::Il2CppTypeEqualityComparer::AreEqual(genericInstanceClass->generic_class->type, &methodDefinition->klass->byval_arg));
 
-//#if !IL2CPP_ENABLE_LAZY_INIT
-//        ptrdiff_t index = methodDefinition - methodDefinition->klass->methods[0];
-//#else
+        // bug of tuanjie, methodDefinition is not alway continuous, so we use GetMethodIndex to get the index
+// #if !IL2CPP_ENABLE_LAZY_INIT
+//         ptrdiff_t index = methodDefinition - methodDefinition->klass->methods[0];
+// #else
         int32_t index = GetMethodIndex(methodDefinition);
-//#endif //IL2CPP_ENABLE_LAZY_INIT
+// #endif //IL2CPP_ENABLE_LAZY_INIT
 
         IL2CPP_ASSERT(index >= 0 && index < methodDefinition->klass->method_count);
         IL2CPP_ASSERT(index < genericInstanceClass->method_count);
@@ -655,7 +655,7 @@ namespace vm
         if (klass->typeHierarchy == NULL)
             Class::SetupTypeHierarchy(klass);
         if (parent->typeHierarchy == NULL)
-        Class::SetupTypeHierarchy(parent);
+            Class::SetupTypeHierarchy(parent);
 
         return ClassInlines::HasParentUnsafe(klass, parent);
     }
@@ -1148,64 +1148,64 @@ namespace vm
 
     void InitOneMethod(Il2CppClass* klass, MethodInfo* newMethod, MethodIndex index)
     {
-                Il2CppMetadataMethodInfo methodInfo = MetadataCache::GetMethodInfo(klass, index);
+        Il2CppMetadataMethodInfo methodInfo = MetadataCache::GetMethodInfo(klass, index);
 
-                newMethod->name = methodInfo.name;
+        newMethod->name = methodInfo.name;
 
-                newMethod->methodPointer = MetadataCache::GetMethodPointer(klass->image, methodInfo.token);
+        newMethod->methodPointer = MetadataCache::GetMethodPointer(klass->image, methodInfo.token);
 
-                if (klass->byval_arg.valuetype)
-                {
-                    Il2CppMethodPointer adjustorThunk = MetadataCache::GetAdjustorThunk(klass->image, methodInfo.token);
-                    if (adjustorThunk != NULL)
-                        newMethod->virtualMethodPointer = adjustorThunk;
-                }
-                // We did not find an adjustor thunk, or maybe did not need to look for one. Let's get the real method pointer.
-                if (newMethod->virtualMethodPointer == NULL)
-                    newMethod->virtualMethodPointer = newMethod->methodPointer;
+        if (klass->byval_arg.valuetype)
+        {
+            Il2CppMethodPointer adjustorThunk = MetadataCache::GetAdjustorThunk(klass->image, methodInfo.token);
+            if (adjustorThunk != NULL)
+                newMethod->virtualMethodPointer = adjustorThunk;
+        }
+        // We did not find an adjustor thunk, or maybe did not need to look for one. Let's get the real method pointer.
+        if (newMethod->virtualMethodPointer == NULL)
+            newMethod->virtualMethodPointer = newMethod->methodPointer;
 
-                newMethod->methodPointerCallByInterp = newMethod->methodPointer;
-                newMethod->virtualMethodPointerCallByInterp = newMethod->virtualMethodPointer;
-                newMethod->initInterpCallMethodPointer = 1;
-                newMethod->klass = klass;
-                newMethod->return_type = methodInfo.return_type;
+        newMethod->isMethodPointerImplementedByInterp = hybridclr::interop::HybridClrApi::IsInterpreterKlass(klass);
+        //newMethod->isVirtualMethodPointerImplementedByInterp = hybridclr::interop::HybridClrApi::IsInterpreterKlass(klass);
+        newMethod->isMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidMethodPointer(newMethod->methodPointer);
+        //newMethod->isVirtualMethodPointerValid = hybridclr::interop::HybridClrApi::IsValidVirtualMethodPointer(newMethod->virtualMethodPointer);
+        //newMethod->hasTryImplementedByInterp = 1;
 
-                newMethod->parameters_count = (uint8_t)methodInfo.parameterCount;
+        newMethod->klass = klass;
+        newMethod->return_type = methodInfo.return_type;
+
+        newMethod->parameters_count = (uint8_t)methodInfo.parameterCount;
 
         const Il2CppType** parameters = (const Il2CppType**)MetadataCalloc(methodInfo.parameterCount, sizeof(Il2CppType*), IL2CPP_MSTAT_METHOD);
-                for (uint16_t paramIndex = 0; paramIndex < methodInfo.parameterCount; ++paramIndex)
-                {
-                    Il2CppMetadataParameterInfo paramInfo = MetadataCache::GetParameterInfo(klass, methodInfo.handle, paramIndex);
-                    parameters[paramIndex] = paramInfo.type;
-                }
-                newMethod->parameters = parameters;
+        for (uint16_t paramIndex = 0; paramIndex < methodInfo.parameterCount; ++paramIndex)
+        {
+            Il2CppMetadataParameterInfo paramInfo = MetadataCache::GetParameterInfo(klass, methodInfo.handle, paramIndex);
+            parameters[paramIndex] = paramInfo.type;
+        }
+        newMethod->parameters = parameters;
 
-                newMethod->flags = methodInfo.flags;
-                newMethod->iflags = methodInfo.iflags;
-                newMethod->slot = methodInfo.slot;
-                newMethod->is_inflated = false;
-                newMethod->token = methodInfo.token;
-                newMethod->methodMetadataHandle = methodInfo.handle;
-                newMethod->genericContainerHandle = MetadataCache::GetGenericContainerFromMethod(methodInfo.handle);
-                if (newMethod->genericContainerHandle)
-                    newMethod->is_generic = true;
-                newMethod->has_full_generic_sharing_signature = false;
+        newMethod->flags = methodInfo.flags;
+        newMethod->iflags = methodInfo.iflags;
+        newMethod->slot = methodInfo.slot;
+        newMethod->is_inflated = false;
+        newMethod->token = methodInfo.token;
+        newMethod->methodMetadataHandle = methodInfo.handle;
+        newMethod->genericContainerHandle = MetadataCache::GetGenericContainerFromMethod(methodInfo.handle);
+        if (newMethod->genericContainerHandle)
+            newMethod->is_generic = true;
+        newMethod->has_full_generic_sharing_signature = false;
 
-                if (newMethod->virtualMethodPointer)
-                {
-                    newMethod->invoker_method = MetadataCache::GetMethodInvoker(klass->image, methodInfo.token);
-                }
-                else
-                {
-                    newMethod->invoker_method = Runtime::GetMissingMethodInvoker();
-                    il2cpp::vm::Il2CppUnresolvedCallStubs stubs = MetadataCache::GetUnresovledCallStubs(newMethod);
-                    newMethod->methodPointer = stubs.methodPointer;
-                    newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
-                }
-                newMethod->isInterpterImpl = hybridclr::interpreter::InterpreterModule::IsImplementsByInterpreter(newMethod);
-                newMethod->isInterpterImplAndILBody = newMethod->isInterpterImpl != 0 && hybridclr::metadata::IsImplILBody(newMethod);
+        if (newMethod->virtualMethodPointer)
+        {
+            newMethod->invoker_method = MetadataCache::GetMethodInvoker(klass->image, methodInfo.token);
+        }
+        else
+        {
+            newMethod->invoker_method = Runtime::GetMissingMethodInvoker();
+            il2cpp::vm::Il2CppUnresolvedCallStubs stubs = MetadataCache::GetUnresovledCallStubs(newMethod);
+            newMethod->methodPointer = stubs.methodPointer;
+            newMethod->virtualMethodPointer = stubs.virtualMethodPointer;
+        }
     }
-
 
 // passing lock to ensure we have acquired it. We can add asserts later
     void SetupMethodsLocked(Il2CppClass *klass, const il2cpp::os::FastAutoLock& lock)
@@ -1965,6 +1965,8 @@ namespace vm
             return pointerClass;
 
         pointerClass = (Il2CppClass*)MetadataCalloc(1, sizeof(Il2CppClass), IL2CPP_MSTAT_CLASS);
+
+        // bug of tuajie, we should set the klass when !IL2CPP_SLIM_CLASS
 #if !IL2CPP_SLIM_CLASS
         pointerClass->klass = pointerClass;
 #endif
@@ -2261,43 +2263,30 @@ namespace vm
             }
 
             klass = Image::FromTypeNameParseInfo(image, info, searchFlags & kTypeSearchFlagIgnoreCase);
-            if (klass)
+
+            if (!klass && !dontUseExecutingImage)
             {
-                return klass;
-            }
-            hybridclr::interpreter::MachineState& state = hybridclr::interpreter::InterpreterModule::GetCurrentThreadMachineState();
-            const hybridclr::interpreter::InterpFrame* frame = state.GetTopFrame();
-            if (frame)
-            {
-                const Il2CppImage* interpImage = frame->method->klass->image;
-                if (interpImage != image)
+                const Il2CppImage* constructingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentConstructingCustomAttribute();
+                if (constructingImage && constructingImage != image)
                 {
-                    klass = Image::FromTypeNameParseInfo(interpImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                    if (klass)
+                    klass = Image::FromTypeNameParseInfo(constructingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
+                }
+                if (!klass)
+                {
+                    const Il2CppImage* executingImage = hybridclr::interop::HybridClrApi::GetImageOfCurrentExecutingImage();
+                    if (executingImage && executingImage != image && executingImage != constructingImage)
                     {
-                        return klass;
+                        klass = Image::FromTypeNameParseInfo(executingImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
                     }
                 }
             }
-            const  Il2CppImage* interpImage = state.GetTopExecutingImage();
-            if (interpImage)
-            {
-                klass = Image::FromTypeNameParseInfo(interpImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                if (klass)
-                {
-                    return klass;
-                }
-            }
 
-            // First, try mscorlib            if (klass == NULL && image != Image::GetCorlib())
-            klass = Image::FromTypeNameParseInfo(Image::GetCorlib(), info, searchFlags & kTypeSearchFlagIgnoreCase);
-            if (klass)
-            {
-                return klass;
-            }
+            // First, try mscorlib
+            if (klass == NULL && image != Image::GetCorlib())
+                klass = Image::FromTypeNameParseInfo(Image::GetCorlib(), info, searchFlags & kTypeSearchFlagIgnoreCase);
 
             // If we did not find it, now look in all loaded assemblies, except the ones we have tried already.
-            if (!dontUseExecutingImage)
+            if (klass == NULL && !dontUseExecutingImage)
             {
                 for (auto assembly : *Assembly::GetAllAssemblies())
                 {
@@ -2305,8 +2294,8 @@ namespace vm
                     if (currentImage != Image::GetCorlib() && currentImage != image)
                     {
                         klass = Image::FromTypeNameParseInfo(currentImage, info, searchFlags & kTypeSearchFlagIgnoreCase);
-                        if (klass)
-                            return klass;
+                        if (klass != NULL)
+                            break;
                     }
                 }
             }
@@ -2367,12 +2356,12 @@ namespace vm
         }
         else
         {
-            //IL2CPP_ASSERT(virtualMethod->slot < klass->vtable_count);
+            // IL2CPP_ASSERT(virtualMethod->slot < klass->vtable_count);
             vtableSlotMethod = klass->vtable[virtualMethod->slot].method;
 #if IL2CPP_ENABLE_LAZY_INIT
-            if (vtableSlotMethod == NULL) {
-                vtableSlotMethod = GetOrSetupOneVTableSlot(klass, NULL, virtualMethod->slot)->method;
-            }
+			if(vtableSlotMethod == NULL){
+				vtableSlotMethod = GetOrSetupOneVTableSlot(klass, NULL, virtualMethod->slot)->method;
+			}
 #endif
         }
 

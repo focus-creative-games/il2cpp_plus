@@ -21,7 +21,6 @@ namespace vm
 // These metadata structures have their own locks, since they do lightweight initialization
     Il2CppGenericClass* MetadataAllocGenericClass();
     Il2CppGenericMethod* MetadataAllocGenericMethod();
-	bool MetadataContains(const void* data);
 
     std::size_t MetadataTotalMemSize();
 

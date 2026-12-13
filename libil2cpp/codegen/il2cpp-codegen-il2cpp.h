@@ -35,7 +35,7 @@ NORETURN void il2cpp_codegen_raise_exception(il2cpp_hresult_t hresult, bool defa
 #define IL2CPP_PUSH_ACTIVE_EXCEPTION(Exception) \
     __active_exceptions.push(Exception)
 
-#if HYBRIDCLR_UNITY_VERSION >= 20220311
+#if HYBRIDCLR_IL2CPP_ACTIVE_EXCEPTION_POP_WITH_RET
 #define IL2CPP_POP_ACTIVE_EXCEPTION(ExcType) \
     (ExcType)__active_exceptions.pop()
 #else
@@ -742,6 +742,8 @@ inline bool il2cpp_rgctx_is_initialized(const RuntimeMethod* method)
 
 inline void il2cpp_rgctx_method_init(const RuntimeMethod* method)
 {
+    // Default interface methods may need their declaring class initialized.
+    il2cpp::vm::ClassInlines::InitFromCodegen(method->klass);
     il2cpp::vm::ClassInlines::InitRgcxFromCodegen(method);
 }
 

@@ -1,5 +1,7 @@
 #pragma once
+
 #include <utility>
+#include "il2cpp-api-types.h"
 
 struct Il2CppGuid;
 struct Il2CppIUnknown;
@@ -108,8 +110,8 @@ namespace gc
 
         static void RegisterRoot(char *start, size_t size);
         static void UnregisterRoot(char* start);
-
-        typedef std::pair<char*, size_t> (*GetDynamicRootDataProc)(void* root);
+        
+        typedef std::pair<void*, size_t> (*GetDynamicRootDataProc)(void* root);
         static void RegisterDynamicRoot(void* root, GetDynamicRootDataProc getRootDataFunc);
         static void UnregisterDynamicRoot(void* root);
 
