@@ -20,14 +20,14 @@
 #include "vm/Reflection.h"
 #include "vm/String.h"
 #include "vm/Type.h"
-#include "vm/GlobalMetadata.h"
 #include "vm-utils/VmStringUtils.h"
 #include "il2cpp-class-internals.h"
 #include "il2cpp-object-internals.h"
 #include "il2cpp-tabledefs.h"
 #include "vm/Array.h"
 
-#include "hybridclr/metadata/MetadataUtil.h"
+#include "hybridclr/interop/HybridClrApi.h"
+#include "hybridclr/interop/Il2CppApi.h"
 
 static char* copy_name(const char* name)
 {
@@ -132,21 +132,21 @@ namespace vm
 
         if (last_dot == _end)
         {
-            //_info._name.assign(begin, _p);
-            AssignSkipEscapeSymbol(_info._name, begin, _p);
+            // _info._name.assign(begin, _p);
+            AppendAfterDroppingEscapeSymbol(_info._name, begin, _p);
         }
         else
         {
-            //_info._namespace.assign(begin, last_dot);
-            AssignSkipEscapeSymbol(_info._namespace, begin, last_dot);
-            //_info._name.assign(last_dot + 1, _p);
-            AssignSkipEscapeSymbol(_info._name, last_dot + 1, _p);
+            // _info._namespace.assign(begin, last_dot);
+            // _info._name.assign(last_dot + 1, _p);
+            AppendAfterDroppingEscapeSymbol(_info._namespace, begin, last_dot);
+            AppendAfterDroppingEscapeSymbol(_info._name, last_dot + 1, _p);
         }
 
         return true;
     }
-
-    void TypeNameParser::AssignSkipEscapeSymbol(std::string& s, std::string::const_iterator begin, std::string::const_iterator end)
+    
+    void TypeNameParser::AppendAfterDroppingEscapeSymbol(std::string& s, std::string::const_iterator begin, std::string::const_iterator end)
     {
         for (std::string::const_iterator it = begin; it != end; ++it)
         {
@@ -165,6 +165,7 @@ namespace vm
 
     bool TypeNameParser::ParseNestedTypeOptional(int32_t &arity)
     {
+        std::string nestedTypeName;
         while (CurrentIs('+'))
         {
             if (!Next())
@@ -195,8 +196,9 @@ namespace vm
                 arity += nested_arity;
             }
 
-            std::string nestedTypeName;
-            AssignSkipEscapeSymbol(nestedTypeName, begin, _p);
+            // _info._nested.push_back(std::string(begin, _p));
+            nestedTypeName.clear();
+            AppendAfterDroppingEscapeSymbol(nestedTypeName, begin, _p);
             _info._nested.push_back(nestedTypeName);
         }
 
@@ -1269,8 +1271,8 @@ namespace vm
     {
         if (type->type == IL2CPP_TYPE_VALUETYPE)
         {
-            const Il2CppTypeDefinition typeDefinition = GlobalMetadata::GetTypeDefinitionFromTypeHandle(type->data.typeHandle);
-            return (typeDefinition.bitfield >> (kBitIsEnum - 1)) & 0x1;
+            const Il2CppTypeDefinition typeDefinition = hybridclr::interop::Il2CppApi::GetTypeDefinitionFromTypeHandle(type->data.typeHandle);
+            return (typeDefinition.bitfield >> (hybridclr::interop::kBitIsEnum - 1)) & 0x1;
         }
         if (type->type == IL2CPP_TYPE_GENERICINST)
         {
@@ -1325,21 +1327,26 @@ namespace vm
         return type;
     }
 
-    void Type::InvokeDelegateConstructor(Il2CppDelegate* delegate, Il2CppObject* target, const MethodInfo* method)
+    static void InvokeDelegateConstructor(Il2CppDelegate* delegate, Il2CppObject* target, const MethodInfo* method)
     {
         typedef void (*DelegateCtor)(Il2CppDelegate* delegate, Il2CppObject* target, intptr_t method, MethodInfo* hiddenMethodInfo);
         const MethodInfo* ctor = Class::GetMethodFromName(delegate->object.klass, ".ctor", 2);
-        if (ctor->methodPointer == nullptr || ctor->isInterpterImpl)
+        if (ctor->methodPointer == nullptr || ctor->isMethodPointerImplementedByInterp)
         {
+            hybridclr::interop::HybridClrApi::SetupInterpreterImplementationForAotGeneratedMethod(ctor);
             delegate->target = target;
             delegate->method = method;
-            delegate->invoke_impl = hybridclr::InitAndGetInterpreterDirectlyCallMethodPointer(method);
+            delegate->invoke_impl = method->methodPointer;
             delegate->invoke_impl_this = target;
-            //il2cpp::vm::Exception::Raise(il2cpp::vm::Exception::GetNotSupportedException("interperter delegate can't be constructed by InvokeDelegateConstructor"));
             return;
         }
-        void* ctorArgs[2] = { target, (void*)&method };
+        void* ctorArgs[2] = {target, (void*)&method};
         ctor->invoker_method(ctor->methodPointer, ctor, delegate, ctorArgs, NULL);
+    }
+
+    void Public_InvokeDelegateConstructor(Il2CppDelegate* delegate, Il2CppObject* target, const MethodInfo* method)
+    {
+        InvokeDelegateConstructor(delegate, target, method);
     }
 
 /**

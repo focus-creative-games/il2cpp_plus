@@ -1,13 +1,14 @@
 #include "GlobalMetadata.h"
 
+#include "il2cpp-api-types.h"
 #include "il2cpp-config.h"
 
 
 #include <map>
 #include <limits>
-#include <tuple>
 #include <il2cpp-runtime-metadata.h>
 #include "il2cpp-class-internals.h"
+#include "il2cpp-metadata.h"
 #include "il2cpp-tabledefs.h"
 #include "il2cpp-runtime-stats.h"
 #include "gc/GarbageCollector.h"
@@ -59,21 +60,29 @@
 #include "GlobalMetadataFileInternals.h"
 #include "MetadataDeserialization.h"
 
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/metadata/MetadataModule.h"
+#include "hybridclr/interop/HybridClrApi.h"
+
+typedef struct Il2CppImageGlobalMetadata
+{
+    TypeDefinitionIndex typeStart;
+    TypeDefinitionIndex exportedTypeStart;
+    CustomAttributeIndex customAttributeStart;
+    MethodIndex entryPointIndex;
+    const Il2CppImage* image;
+} Il2CppImageGlobalMetadata;
 
 static int32_t s_MetadataImagesCount = 0;
 static Il2CppImageGlobalMetadata* s_MetadataImagesTable = NULL;
 static SerializedIndexSizes s_SerializedIndexSizes;
 
-//static TypeDefinitionIndex GetIndexForTypeDefinitionInternal(const Il2CppMetadataTypeHandle typeHandle);
+static TypeDefinitionIndex GetIndexForTypeDefinitionInternal(const Il2CppMetadataTypeHandle typeHandle);
 static Il2CppClass* GetTypeInfoFromTypeDefinitionIndex(TypeDefinitionIndex index);
 static Il2CppClass* FromTypeDefinition(TypeDefinitionIndex index);
 static GenericParameterIndex GetIndexForGenericParameter(Il2CppMetadataGenericParameterHandle handle);
 static Il2CppMetadataGenericParameterHandle GetGenericParameterFromIndexInternal(GenericParameterIndex index);
 static Il2CppMetadataGenericContainerHandle GetGenericContainerFromIndex(GenericContainerIndex index);
 static Il2CppMetadataTypeHandle GetTypeHandle(TypeDefinitionIndex index);
-//static const Il2CppImage* GetImageForTypeDefinitionIndex(TypeDefinitionIndex index);
+static const Il2CppImage* GetImageForTypeDefinitionIndex(TypeDefinitionIndex index);
 
 static void* s_GlobalMetadata;
 static void* s_GlobalMetadataEnd;
@@ -92,6 +101,17 @@ static const Il2CppMetadataRegistration * s_Il2CppMetadataRegistration;
 static Il2CppClass** s_TypeInfoTable = NULL;
 static Il2CppClass** s_TypeInfoDefinitionTable = NULL;
 
+static const int kBitIsValueType = 1;
+static const int kBitIsEnum = 2;
+static const int kBitHasFinalizer = 3;
+static const int kBitHasStaticConstructor = 4;
+static const int kBitIsBlittable = 5;
+static const int kBitIsImportOrWindowsRuntime = 6;
+static const int kPackingSize = 7;     // This uses 4 bits from bit 7 to bit 10
+static const int kPackingSizeIsDefault = 11;
+static const int kClassSizeIsDefault = 12;
+static const int kSpecifiedPackingSize = 13; // This uses 4 bits from bit 13 to bit 16
+static const int kBitIsByRefLike = 17;
 
 template<typename T>
 static T MetadataOffset(const void* metadata, size_t sectionOffset, size_t itemIndex)
@@ -99,29 +119,24 @@ static T MetadataOffset(const void* metadata, size_t sectionOffset, size_t itemI
     return reinterpret_cast<T>(reinterpret_cast<uint8_t*>(const_cast<void*>(metadata)) + sectionOffset) + itemIndex;
 }
 
-bool il2cpp::vm::GlobalMetadata::IsAOTTypeHandle(Il2CppMetadataTypeHandle handle)
-{
-    return (size_t)s_GlobalMetadata <= (size_t)handle && (size_t)handle < (size_t)s_GlobalMetadataEnd;
-}
-
-bool il2cpp::vm::GlobalMetadata::IsAOTMethodHandle(Il2CppMetadataMethodDefinitionHandle handle)
-{
-    return (size_t)s_GlobalMetadata <= (size_t)handle && (size_t)handle < (size_t)s_GlobalMetadataEnd;
-}
-
-bool il2cpp::vm::GlobalMetadata::IsAOTMetadata(const void* data)
+bool Public_IsAOTMetadata(const void* data)
 {
     return (size_t)s_GlobalMetadata <= (size_t)data && (size_t)data < (size_t)s_GlobalMetadataEnd;
 }
 
-const char* il2cpp::vm::GlobalMetadata::GetStringFromIndex(StringIndex index)
+static const char* GetStringFromIndex(StringIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetStringFromEncodeIndex(index);
+        return hybridclr::interop::HybridClrApi::GetCStringFromIndex(index);
     }
     IL2CPP_ASSERT(index <= s_GlobalMetadataHeader->strings.size);
     return MetadataOffset<const char*>(s_GlobalMetadata, s_GlobalMetadataHeader->strings.offset, index);
+}
+
+const char* Public_GetStringFromIndex(StringIndex index)
+{
+    return GetStringFromIndex(index);
 }
 
 static const char* GetWindowsRuntimeStringFromIndex(StringIndex index)
@@ -132,9 +147,9 @@ static const char* GetWindowsRuntimeStringFromIndex(StringIndex index)
 
 static const Il2CppMetadataMethodDefinitionHandle GetMethodDefinitionFromIndex(MethodIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetMethodHandleFromIndex(index);
+        return hybridclr::interop::HybridClrApi::GetMethodDefinitionHandleFromIndex(index);
     }
     const auto numMethods = s_GlobalMetadataHeader->methods.count;
     const auto serializedSize = s_GlobalMetadataHeader->methods.size / numMethods;
@@ -144,11 +159,41 @@ static const Il2CppMetadataMethodDefinitionHandle GetMethodDefinitionFromIndex(M
     return reinterpret_cast<Il2CppMetadataMethodDefinitionHandle>(method);
 }
 
+Il2CppMetadataMethodDefinitionHandle Public_GetMethodDefinitionHandleFromIndex(MethodIndex index)
+{
+    return GetMethodDefinitionFromIndex(index);
+}
+
+Il2CppMethodDefinition Public_GetMethodDefinitionFromIndex(MethodIndex index)
+{
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
+    {
+        return *(const Il2CppMethodDefinition*)(hybridclr::interop::HybridClrApi::GetMethodDefinitionHandleFromIndex(index));
+    }
+    else
+    {
+        return DeserializeMethodDefinition(GetMethodDefinitionFromIndex(index), s_SerializedIndexSizes);
+    }
+}
+
+Il2CppMethodDefinition Public_GetMethodDefinitionFromHandle(Il2CppMetadataMethodDefinitionHandle handle)
+{
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
+    {
+        return *(const Il2CppMethodDefinition*)(handle);
+    }
+    else
+    {
+        return DeserializeMethodDefinition(handle, s_SerializedIndexSizes);
+    }
+}
+
+
 const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromMethodDefinitionIndex(MethodIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetMethodInfoFromMethodDefinitionIndex(index);
+        return hybridclr::interop::HybridClrApi::GetMethodInfoFromMethodDefinitionIndex(index);
     }
     IL2CPP_ASSERT(index >= 0 && index < s_GlobalMetadataHeader->methods.count);
 
@@ -165,9 +210,9 @@ const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromMethodDefinitionI
 
 static const Il2CppEventDefinition GetEventDefinitionFromIndex(const Il2CppImage* image, const EventIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterImage(image))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
     {
-        return hybridclr::metadata::MetadataModule::GetEventDefinitionFromIndex(image, index);
+        return *hybridclr::interop::HybridClrApi::GetEventDefinitionFromIndex(index);
     }
     const auto numEvents = s_GlobalMetadataHeader->events.count;
     const auto serializedSize = s_GlobalMetadataHeader->events.size / numEvents;
@@ -178,9 +223,9 @@ static const Il2CppEventDefinition GetEventDefinitionFromIndex(const Il2CppImage
 
 static const Il2CppPropertyDefinition* GetPropertyDefinitionFromIndex(const Il2CppImage* image, PropertyIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterImage(image))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
     {
-        return hybridclr::metadata::MetadataModule::GetPropertyDefinitionFromIndex(image, index);
+        return hybridclr::interop::HybridClrApi::GetPropertyDefinitionFromIndex(image, index);
     }
     IL2CPP_ASSERT(
         index >= 0
@@ -192,7 +237,10 @@ static const Il2CppPropertyDefinition* GetPropertyDefinitionFromIndex(const Il2C
 
 static const Il2CppParameterDefinition GetParameterDefinitionFromIndex(const Il2CppImage* image, const ParameterIndex index)
 {
-    IL2CPP_ASSERT(!hybridclr::metadata::IsInterpreterImage(image));
+    if (image && hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
+    {
+        return *hybridclr::interop::HybridClrApi::GetParameterDefinitionFromIndex(image, index);
+    }
     const auto numParameters = s_GlobalMetadataHeader->parameters.count;
     const auto parameterSize = s_GlobalMetadataHeader->parameters.size / numParameters;
     IL2CPP_ASSERT(index >= 0 && index < numParameters);
@@ -200,18 +248,9 @@ static const Il2CppParameterDefinition GetParameterDefinitionFromIndex(const Il2
     return DeserializeParameterDefinition(parameters + index * parameterSize, s_SerializedIndexSizes);
 }
 
-const Il2CppParameterDefinition il2cpp::vm::GlobalMetadata::GetParameterDefinitionFromIndex(const Il2CppMethodDefinition& methodDef, const ParameterIndex index)
+Il2CppParameterDefinition Public_GetParameterDefinitionFromIndex(const Il2CppImage* image, const ParameterIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(methodDef.nameIndex))
-    {
-        const Il2CppImage* image = hybridclr::metadata::MetadataModule::GetImage(methodDef)->GetIl2CppImage();
-        return hybridclr::metadata::MetadataModule::GetParameterDefinitionFromIndex(image, index);
-    }
-    const auto numParameters = s_GlobalMetadataHeader->parameters.count;
-    const auto parameterSize = s_GlobalMetadataHeader->parameters.size / numParameters;
-    IL2CPP_ASSERT(index >= 0 && index < numParameters);
-    const auto* parameters = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->parameters.offset;
-    return DeserializeParameterDefinition(parameters + index * parameterSize, s_SerializedIndexSizes);
+    return GetParameterDefinitionFromIndex(image, index);
 }
 
 static Il2CppGenericMethod BuildGenericMethodFromIndex(GenericMethodIndex index)
@@ -340,7 +379,7 @@ static void InitializeTypeHandle(Il2CppType* type)
 
 static void ClearTypeHandle(Il2CppType* type)
 {
-    type->data.__klassIndex = il2cpp::vm::GlobalMetadata::GetIndexForTypeDefinitionInternal(type->data.typeHandle);
+    type->data.__klassIndex = GetIndexForTypeDefinitionInternal(type->data.typeHandle);
 }
 
 static void InitializeGenericParameterHandle(Il2CppType* type)
@@ -400,13 +439,16 @@ bool il2cpp::vm::GlobalMetadata::Initialize(int32_t* imagesCount, int32_t* assem
     s_GlobalMetadata = vm::MetadataLoader::LoadMetadataFile("global-metadata.dat");
     if (!s_GlobalMetadata)
         return false;
+
     s_GlobalMetadataHeader = (const Il2CppGlobalMetadataHeader*)s_GlobalMetadata;
     IL2CPP_ASSERT(s_GlobalMetadataHeader->sanity == 0xFAB11BAF);
     IL2CPP_ASSERT(s_GlobalMetadataHeader->version == 39);
     IL2CPP_ASSERT(s_GlobalMetadataHeader->stringLiterals.offset == sizeof(Il2CppGlobalMetadataHeader));
-
+    
+    // exportedTypeDefinitions is the end of the global metadata
     const Il2CppSectionMetadata& exportedTypeDefinitions = s_GlobalMetadataHeader->exportedTypeDefinitions;
     s_GlobalMetadataEnd = (char*)s_GlobalMetadata + exportedTypeDefinitions.offset + exportedTypeDefinitions.size;
+
     s_MetadataImagesCount = *imagesCount = s_GlobalMetadataHeader->images.count;
     *assembliesCount = s_GlobalMetadataHeader->assemblies.count;
 
@@ -647,6 +689,18 @@ void il2cpp::vm::GlobalMetadata::BuildIl2CppImage(Il2CppImage* image, ImageIndex
     image->metadataHandle = reinterpret_cast<Il2CppMetadataImageHandle>(metadataImage);
 }
 
+Il2CppMetadataImageHandle Public_CreateImageHandle(const Il2CppImage* image, TypeDefinitionIndex typeStart, TypeDefinitionIndex exportedTypeStart,
+    CustomAttributeIndex customAttributeStart, MethodIndex entryPointIndex)
+{
+    Il2CppImageGlobalMetadata* metadataImage = (Il2CppImageGlobalMetadata*)il2cpp::vm::MetadataMalloc(sizeof(Il2CppImageGlobalMetadata));
+    metadataImage->typeStart = typeStart;
+    metadataImage->customAttributeStart = customAttributeStart;
+    metadataImage->entryPointIndex = entryPointIndex;
+    metadataImage->exportedTypeStart = exportedTypeStart;
+    metadataImage->image = image;
+    return reinterpret_cast<Il2CppMetadataImageHandle>(metadataImage);
+}
+
 void il2cpp::vm::GlobalMetadata::BuildIl2CppAssembly(Il2CppAssembly* assembly, AssemblyIndex assemblyIndex, ImageIndex* assemblyImageIndex)
 {
     const Il2CppAssemblyDefinition* assemblyDefinitions = (const Il2CppAssemblyDefinition*)((const char*)s_GlobalMetadata + s_GlobalMetadataHeader->assemblies.offset);
@@ -700,11 +754,12 @@ Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetAssemblyTypeHandle(const
 
 const Il2CppAssembly* il2cpp::vm::GlobalMetadata::GetReferencedAssembly(const Il2CppAssembly* assembly, int32_t referencedAssemblyTableIndex, const Il2CppAssembly assembliesTable[], int assembliesCount)
 {
-    IL2CPP_ASSERT(referencedAssemblyTableIndex < assembly->referencedAssemblyCount);
-    if (hybridclr::metadata::IsInterpreterImage(assembly->image))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterAssembly(assembly))
     {
-        return hybridclr::metadata::MetadataModule::GetImage(assembly->image)->GetReferencedAssembly(referencedAssemblyTableIndex, assembliesTable, assembliesCount);
+        return hybridclr::interop::HybridClrApi::GetReferencedAssembly(assembly, referencedAssemblyTableIndex);
     }
+    IL2CPP_ASSERT(referencedAssemblyTableIndex < assembly->referencedAssemblyCount);
+
     referencedAssemblyTableIndex = assembly->referencedAssemblyStart + referencedAssemblyTableIndex;
 
     IL2CPP_ASSERT(
@@ -719,9 +774,10 @@ Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetAssemblyExportedTypeHand
 {
     if (index == kTypeDefinitionIndexInvalid)
         return NULL;
-    if (hybridclr::metadata::IsInterpreterImage(image))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
     {
-        return hybridclr::metadata::MetadataModule::GetAssemblyExportedTypeHandleFromEncodeIndex(image, index);
+        return hybridclr::interop::HybridClrApi::GetAssemblyExportedTypeHandle(image, index);
     }
 
     IL2CPP_ASSERT(index >= 0 && index < static_cast<AssemblyExportedTypeIndex>(image->exportedTypeCount));
@@ -740,14 +796,13 @@ Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetAssemblyExportedTypeHand
     return GetTypeHandleFromIndex(typeDefinitionIndex);
 }
 
-TypeDefinitionIndex il2cpp::vm::GlobalMetadata::GetIndexForTypeDefinitionInternal(const Il2CppMetadataTypeHandle typeHandle)
+static TypeDefinitionIndex GetIndexForTypeDefinitionInternal(const Il2CppMetadataTypeHandle typeHandle)
 {
     IL2CPP_ASSERT(typeHandle);
-    if (hybridclr::metadata::IsInterpreterType(typeHandle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
     {
-        return static_cast<TypeDefinitionIndex>(hybridclr::metadata::MetadataModule::GetTypeEncodeIndex(typeHandle));
+        return hybridclr::interop::HybridClrApi::GetEncodedTypeDefinitionIndexFromTypeHandle(typeHandle);
     }
-
     const auto numTypeDefinitions = s_GlobalMetadataHeader->typeDefinitions.count;
     const auto typeDefinitionSize = s_GlobalMetadataHeader->typeDefinitions.size / numTypeDefinitions;
     const auto* typeDefinitions = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->typeDefinitions.offset;
@@ -763,13 +818,19 @@ TypeDefinitionIndex il2cpp::vm::GlobalMetadata::GetIndexForTypeDefinitionInterna
     return static_cast<TypeDefinitionIndex>(index);
 }
 
+TypeDefinitionIndex Public_GetTypeDefinitionIndexFromTypeHandle(Il2CppMetadataTypeHandle handle)
+{
+    return GetIndexForTypeDefinitionInternal(handle);
+}
+
 Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromTypeDefinitionIndex(TypeDefinitionIndex index)
 {
     if (index == kTypeIndexInvalid)
         return NULL;
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetTypeInfoFromTypeDefinitionEncodeIndex(index);
+        return hybridclr::interop::HybridClrApi::GetClassFromTypeDefinitionIndex(index);
     }
 
     IL2CPP_ASSERT(index >= 0 && index < s_GlobalMetadataHeader->typeDefinitions.count);
@@ -779,18 +840,18 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromTypeDefinitionIndex(Type
 
 Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromHandle(Il2CppMetadataTypeHandle handle)
 {
-    if (hybridclr::metadata::IsInterpreterType(handle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetTypeInfoFromHandle(handle);
+        return hybridclr::interop::HybridClrApi::GetClassFromTypeHandle(handle);
     }
     return GetTypeInfoFromTypeDefinitionIndex(GetIndexForTypeDefinitionInternal(handle));
 }
 
 Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromHandle_OnlyCached(Il2CppMetadataTypeHandle handle)
 {
-    if (hybridclr::metadata::IsInterpreterType(handle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetTypeInfoFromHandle_OnlyCached(handle);
+        return hybridclr::interop::HybridClrApi::GetClassFromTypeHandle_OnlyCached(handle);
     }
     TypeDefinitionIndex index = GetIndexForTypeDefinitionInternal(handle);
     return s_TypeInfoDefinitionTable[index];
@@ -801,16 +862,11 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromType(const Il2CppType* t
     return GetTypeInfoFromHandle(type->data.typeHandle);
 }
 
-const Il2CppType* il2cpp::vm::GlobalMetadata::GetInterfaceFromOffset(const Il2CppClass* klass, const TypeInterfaceIndex offset)
+const Il2CppType* Public_GetInterfaceFromOffset(Il2CppMetadataTypeHandle typeHandle, const TypeInterfaceIndex offset)
 {
-    return GetInterfaceFromOffset(klass->typeMetadataHandle, offset);
-}
-
-const Il2CppType* il2cpp::vm::GlobalMetadata::GetInterfaceFromOffset(const Il2CppMetadataTypeHandle typeHandle, TypeInterfaceIndex offset)
-{
-    if (hybridclr::metadata::IsInterpreterType(typeHandle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
     {
-        return hybridclr::metadata::MetadataModule::GetInterfaceFromIndex(typeHandle, offset);
+        return hybridclr::interop::HybridClrApi::GetInterfaceIl2CppTypeFromOffset(typeHandle, offset);
     }
     const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
 
@@ -823,19 +879,19 @@ const Il2CppType* il2cpp::vm::GlobalMetadata::GetInterfaceFromOffset(const Il2Cp
     IL2CPP_ASSERT(index >= 0 && index < numInterfaces);
     const auto* interfaceIndices = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->interfaces.offset;
 
-    return GetIl2CppTypeFromIndex(DeserializeIndex<TypeIndex>(interfaceIndices + index * typeIndexSize, typeIndexSize));
+    return il2cpp::vm::GlobalMetadata::GetIl2CppTypeFromIndex(DeserializeIndex<TypeIndex>(interfaceIndices + index * typeIndexSize, typeIndexSize));
 }
 
-Il2CppInterfaceOffsetInfo il2cpp::vm::GlobalMetadata::GetInterfaceOffsetInfo(const Il2CppClass* klass, const TypeInterfaceOffsetIndex index)
+const Il2CppType* il2cpp::vm::GlobalMetadata::GetInterfaceFromOffset(const Il2CppClass* klass, const TypeInterfaceIndex offset)
 {
-    return GetInterfaceOffsetInfo(klass->typeMetadataHandle, index);
+    return Public_GetInterfaceFromOffset(klass->typeMetadataHandle, offset);
 }
 
-Il2CppInterfaceOffsetInfo il2cpp::vm::GlobalMetadata::GetInterfaceOffsetInfo(const Il2CppMetadataTypeHandle typeHandle, TypeInterfaceOffsetIndex index)
+Il2CppInterfaceOffsetInfo Public_GetInterfaceOffsetInfo(Il2CppMetadataTypeHandle typeHandle, const TypeInterfaceOffsetIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterType(typeHandle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
     {
-        return hybridclr::metadata::MetadataModule::GetInterfaceOffsetInfo(typeHandle, index);
+        return hybridclr::interop::HybridClrApi::GetInterfaceOffsetInfo(typeHandle, index);
     }
     const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
 
@@ -852,10 +908,15 @@ Il2CppInterfaceOffsetInfo il2cpp::vm::GlobalMetadata::GetInterfaceOffsetInfo(con
     );
 
     return
-    {
-        GetIl2CppTypeFromIndex(interfaceOffset.interfaceTypeIndex),
-        interfaceOffset.offset
-    };
+        {
+            il2cpp::vm::GlobalMetadata::GetIl2CppTypeFromIndex(interfaceOffset.interfaceTypeIndex),
+            interfaceOffset.offset
+        };
+}
+
+Il2CppInterfaceOffsetInfo il2cpp::vm::GlobalMetadata::GetInterfaceOffsetInfo(const Il2CppClass* klass, const TypeInterfaceOffsetIndex index)
+{
+    return Public_GetInterfaceOffsetInfo(klass->typeMetadataHandle, index);
 }
 
 Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetTypeHandleFromIndex(TypeDefinitionIndex typeIndex)
@@ -872,33 +933,68 @@ Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetTypeHandleFromType(const
     return type->data.typeHandle;
 }
 
+
+Il2CppTypeDefinition Public_GetTypeDefinitionFromTypeHandle(Il2CppMetadataTypeHandle handle)
+{
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        return *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+    }
+    return DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
+}
+
 bool il2cpp::vm::GlobalMetadata::TypeIsNested(Il2CppMetadataTypeHandle handle)
 {
-    const auto typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return typeDefinition.declaringTypeIndex != kTypeIndexInvalid;
+    }
+    const auto typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return typeDefinition.declaringTypeIndex != kTypeIndexInvalid;
 }
 
 bool il2cpp::vm::GlobalMetadata::TypeIsValueType(Il2CppMetadataTypeHandle handle)
 {
-    const auto typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return (typeDefinition.bitfield >> (kBitIsValueType - 1)) & 0x1;
+    }
+    const auto typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return (typeDefinition.bitfield >> (kBitIsValueType - 1)) & 0x1;
 }
 
 bool il2cpp::vm::GlobalMetadata::StructLayoutPackIsDefault(Il2CppMetadataTypeHandle handle)
 {
-    const auto typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return (typeDefinition.bitfield >> (kPackingSizeIsDefault - 1)) & 0x1;
+    }
+    const auto typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return (typeDefinition.bitfield >> (kPackingSizeIsDefault - 1)) & 0x1;
 }
 
 bool il2cpp::vm::GlobalMetadata::StructLayoutSizeIsDefault(Il2CppMetadataTypeHandle handle)
 {
-    const auto typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return (typeDefinition.bitfield >> (kClassSizeIsDefault - 1)) & 0x1;
+    }
+    const auto typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return (typeDefinition.bitfield >> (kClassSizeIsDefault - 1)) & 0x1;
 }
 
 std::pair<const char*, const char*> il2cpp::vm::GlobalMetadata::GetTypeNamespaceAndName(Il2CppMetadataTypeHandle handle)
 {
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return std::make_pair(GetStringFromIndex(typeDefinition.namespaceIndex), GetStringFromIndex(typeDefinition.nameIndex));
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return std::make_pair
         (
         GetStringFromIndex(typeDefinition.namespaceIndex),
@@ -908,16 +1004,15 @@ std::pair<const char*, const char*> il2cpp::vm::GlobalMetadata::GetTypeNamespace
 
 Il2CppClass* il2cpp::vm::GlobalMetadata::GetNestedTypeFromOffset(const Il2CppClass* klass, TypeNestedTypeIndex offset)
 {
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(klass->typeMetadataHandle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
+    {
+        return hybridclr::interop::HybridClrApi::GetNestedTypeFromOffset(klass->typeMetadataHandle, offset);
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(offset >= 0 && offset < typeDefinition.nested_type_count);
 
     NestedTypeIndex index = typeDefinition.nestedTypesStart + offset;
-
-    if (hybridclr::metadata::IsInterpreterType(klass))
-    {
-        return hybridclr::metadata::MetadataModule::GetNestedTypeFromOffset(klass, offset);
-    }
 
     IL2CPP_ASSERT(
         index >= 0
@@ -933,9 +1028,10 @@ Il2CppMetadataTypeHandle il2cpp::vm::GlobalMetadata::GetNestedTypes(Il2CppMetada
 {
     if (!iter)
         return NULL;
-    if (hybridclr::metadata::IsInterpreterType(handle))
+    
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetNestedTypes(handle, iter);
+        return hybridclr::interop::HybridClrApi::GetNestedTypes(handle, iter);
     }
 
     const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
@@ -980,9 +1076,9 @@ static int CompareTokens(const void* pkey, const void* pelem)
 
 static const Il2CppImageGlobalMetadata* GetImageForCustomAttributeIndex(CustomAttributeIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return reinterpret_cast<const Il2CppImageGlobalMetadata*>(hybridclr::metadata::MetadataModule::GetImageByEncodedIndex(index)->GetIl2CppImage()->metadataHandle);
+        return (const Il2CppImageGlobalMetadata*)hybridclr::interop::HybridClrApi::GetImageForCustomAttributeIndex(index);
     }
     for (int32_t imageIndex = 0; imageIndex < s_MetadataImagesCount; imageIndex++)
     {
@@ -1003,10 +1099,10 @@ static CustomAttributeIndex GetCustomAttributeIndex(const Il2CppCustomAttributeD
 {
     if (attrDataRange == NULL)
         return kCustomAttributeIndexInvalid;
-    if (hybridclr::metadata::IsInterpreterIndex(GET_CUSTOM_ATTRIBUTE_TYPE_RANGE_START(*attrDataRange)))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterCustomAttributeHandle(reinterpret_cast<Il2CppMetadataCustomAttributeHandle>(attrDataRange)))
     {
-        return hybridclr::metadata::MetadataModule::GetImage(hybridclr::metadata::DecodeImageIndex(GET_CUSTOM_ATTRIBUTE_TYPE_RANGE_START(*attrDataRange)))
-            ->GetCustomAttributeIndex(attrDataRange->token);
+        return hybridclr::interop::HybridClrApi::GetCustomAttributeIndexFromHandle(reinterpret_cast<Il2CppMetadataCustomAttributeHandle>(attrDataRange));
     }
     const Il2CppCustomAttributeDataRange* attributeTypeRangeStart = MetadataOffset<const Il2CppCustomAttributeDataRange*>(s_GlobalMetadata, s_GlobalMetadataHeader->attributeDataRanges.offset, 0);
 
@@ -1021,6 +1117,11 @@ static const Il2CppImage* GetCustomAttributeImageFromHandle(Il2CppMetadataCustom
 {
     if (handle == NULL)
         return NULL;
+    if (hybridclr::interop::HybridClrApi::IsInterpreterCustomAttributeHandle(handle))
+    {
+        const Il2CppMetadataImageHandle imageHandle = hybridclr::interop::HybridClrApi::GetImageForCustomAttributeHandle(handle);
+        return ((const Il2CppImageGlobalMetadata*)imageHandle)->image;
+    }
 
     const Il2CppCustomAttributeDataRange *dataRange = reinterpret_cast<const Il2CppCustomAttributeDataRange*>(handle);
 
@@ -1040,9 +1141,9 @@ static CustomAttributeIndex GetCustomAttributeIndex(const Il2CppImage* image, ui
 
 Il2CppMetadataCustomAttributeHandle il2cpp::vm::GlobalMetadata::GetCustomAttributeTypeToken(const Il2CppImage* image, uint32_t token)
 {
-    if (hybridclr::metadata::IsInterpreterImage(image))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
     {
-        return hybridclr::metadata::MetadataModule::GetImage(image)->GetCustomAttributeTypeToken(token);
+        return hybridclr::interop::HybridClrApi::GetCustomAttributeHandleFromToken(image, token);
     }
     const Il2CppCustomAttributeDataRange* attributeTypeRange = MetadataOffset<const Il2CppCustomAttributeDataRange*>(s_GlobalMetadata, s_GlobalMetadataHeader->attributeDataRanges.offset, 0);
 
@@ -1058,11 +1159,12 @@ static il2cpp::metadata::CustomAttributeDataReader CreateCustomAttributeDataRead
 {
     if (handle == NULL)
         return il2cpp::metadata::CustomAttributeDataReader::Empty();
-    if (hybridclr::metadata::IsInterpreterImage(image))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
     {
-        auto dataTuple = hybridclr::metadata::MetadataModule::GetImage(image)->CreateCustomAttributeDataTuple((const Il2CppCustomAttributeDataRange*)handle);
-        return il2cpp::metadata::CustomAttributeDataReader(image, std::get<0>(dataTuple), std::get<1>(dataTuple));
+        return hybridclr::interop::HybridClrApi::CreateCustomAttributeDataReader(handle, image);
     }
+
     Il2CppCustomAttributeDataRange* range = (Il2CppCustomAttributeDataRange*)handle;
     const Il2CppCustomAttributeDataRange* next = range + 1;
 
@@ -1082,19 +1184,24 @@ il2cpp::metadata::CustomAttributeDataReader il2cpp::vm::GlobalMetadata::GetCusto
     return CreateCustomAttributeDataReader(handle, GetCustomAttributeImageFromHandle(handle));
 }
 
-const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromVTableSlot(const Il2CppClass* klass, int32_t vTableSlot)
+const MethodInfo* Public_GetMethodInfoFromVTableSlot(Il2CppMetadataTypeHandle typeHandle, int32_t vTableSlot)
 {
-    if (hybridclr::metadata::IsInterpreterType(klass))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
     {
-        return hybridclr::metadata::MetadataModule::GetMethodInfoFromVTableSlot(klass, vTableSlot);
+        return hybridclr::interop::HybridClrApi::GetMethodInfoFromVTableSlot(typeHandle, vTableSlot);
     }
-    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
 
     uint32_t index = typeDefinition.vtableStart + vTableSlot;
     IL2CPP_ASSERT(index >= 0 && index <= s_GlobalMetadataHeader->vtableMethods.size / sizeof(EncodedMethodIndex));
     const EncodedMethodIndex* vTableMethodReferences = (const EncodedMethodIndex*)((const char*)s_GlobalMetadata + s_GlobalMetadataHeader->vtableMethods.offset);
     EncodedMethodIndex vTableMethodReference = vTableMethodReferences[index];
     return GetMethodInfoFromEncodedIndex(vTableMethodReference);
+}
+
+const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromVTableSlot(const Il2CppClass* klass, int32_t vTableSlot)
+{
+    return Public_GetMethodInfoFromVTableSlot(klass->typeMetadataHandle, vTableSlot);
 }
 
 static int CompareFieldDefaultValues(const void* pkey, const void* pelem)
@@ -1111,12 +1218,13 @@ static const uint8_t* GetFieldDefaultValueEntry(const FieldInfo* field)
     if (il2cpp::vm::Type::IsGenericInstance(&parent->byval_arg))
         parent = il2cpp::vm::GenericClass::GetTypeDefinition(parent->generic_class);
 
-    const Il2CppTypeDefinition parentTypeDefinition = il2cpp::vm::GlobalMetadata::GetTypeDefinitionFromTypeHandle(parent->typeMetadataHandle);
-    fieldIndex += parentTypeDefinition.fieldStart;
-    if (hybridclr::metadata::IsInterpreterIndex((uint32_t)fieldIndex))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterKlass(parent))
     {
-        return (const uint8_t*)hybridclr::metadata::MetadataModule::GetFieldDefaultValueEntryByFieldIndex((uint32_t)fieldIndex);
+        return (const uint8_t*)hybridclr::interop::HybridClrApi::GetFieldDefaultValueEntry(parent->typeMetadataHandle, fieldIndex);
     }
+
+    const Il2CppTypeDefinition parentTypeDefinition = DeserializeTypeDefinition(parent->typeMetadataHandle, s_SerializedIndexSizes);
+    fieldIndex += parentTypeDefinition.fieldStart;
 
     Il2CppFieldDefaultValue key;
     key.fieldIndex = fieldIndex;
@@ -1134,24 +1242,15 @@ static const uint8_t* GetFieldOrParameterDefalutValue(uint32_t index)
 {
     if (index == kDefaultValueIndexNull)
         return NULL;
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetFieldOrParameterDefaultValueByDataIndex(index);
+        return hybridclr::interop::HybridClrApi::GetFieldOrParameterDefalutValue(index);
     }
 
     IL2CPP_ASSERT(index >= 0 && index <= s_GlobalMetadataHeader->fieldAndParameterDefaultValueData.size / sizeof(uint8_t));
     const uint8_t* defaultValuesData =  (const uint8_t*)((const char*)s_GlobalMetadata + s_GlobalMetadataHeader->fieldAndParameterDefaultValueData.offset);
     return defaultValuesData + index;
-}
-
-
-static const Il2CppFieldDefaultValue GetFieldDefaultValueByEntry(const uint8_t* entry)
-{
-    if (!il2cpp::vm::GlobalMetadata::IsAOTMetadata(entry))
-    {
-        return *(Il2CppFieldDefaultValue*)entry;
-    }
-    return DeserializeFieldDefaultValue(reinterpret_cast<const char*>(entry), s_SerializedIndexSizes);
 }
 
 const uint8_t* il2cpp::vm::GlobalMetadata::GetFieldDefaultValue(const FieldInfo* field, const Il2CppType** type)
@@ -1160,7 +1259,13 @@ const uint8_t* il2cpp::vm::GlobalMetadata::GetFieldDefaultValue(const FieldInfo*
 
     if (ptr != NULL)
     {
-        const Il2CppFieldDefaultValue entry = GetFieldDefaultValueByEntry(ptr);
+        if (hybridclr::interop::HybridClrApi::IsInterpreterKlass(field->parent))
+        {
+            const Il2CppFieldDefaultValue& entry = *(const Il2CppFieldDefaultValue*)ptr;
+            *type = GetIl2CppTypeFromIndex(entry.typeIndex);
+            return GetFieldOrParameterDefalutValue(entry.dataIndex);
+        }
+        const Il2CppFieldDefaultValue entry = DeserializeFieldDefaultValue(reinterpret_cast<const char*>(ptr), s_SerializedIndexSizes);
         *type = GetIl2CppTypeFromIndex(entry.typeIndex);
         return GetFieldOrParameterDefalutValue(entry.dataIndex);
     }
@@ -1184,14 +1289,13 @@ static const uint8_t* GetParameterDefaultValueEntry(const MethodInfo* method, co
     if (method->methodMetadataHandle == NULL)
         return NULL;
 
-    if (hybridclr::metadata::IsInterpreterMethod(method->methodMetadataHandle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(method->methodMetadataHandle))
     {
-        return (const uint8_t*)hybridclr::metadata::MetadataModule::GetParameterDefaultValueEntryByParameterPosition(method, parameterPosition);
+        return (const uint8_t*)hybridclr::interop::HybridClrApi::GetParameterDefaultValueEntry(method->methodMetadataHandle, parameterPosition);
     }
 
-    const Il2CppMethodDefinition methodDefinition = il2cpp::vm::GlobalMetadata::GetMethodDefinitionFromHandle(method->methodMetadataHandle);
+    const Il2CppMethodDefinition methodDefinition = DeserializeMethodDefinition(method->methodMetadataHandle, s_SerializedIndexSizes);
     ParameterIndex parameterIndex = methodDefinition.parameterStart + parameterPosition;
-
     Il2CppParameterDefaultValue key;
     key.parameterIndex = parameterIndex;
 
@@ -1204,15 +1308,6 @@ static const uint8_t* GetParameterDefaultValueEntry(const MethodInfo* method, co
     return res;
 }
 
-static const Il2CppParameterDefaultValue GetParameterDefaultValueByEntry(const uint8_t* entry)
-{
-    if (!il2cpp::vm::GlobalMetadata::IsAOTMetadata(entry))
-    {
-        return *(Il2CppParameterDefaultValue*)entry;
-    }
-    return DeserializeParameterDefaultValue(reinterpret_cast<const char*>(entry), s_SerializedIndexSizes);
-}
-
 const uint8_t* il2cpp::vm::GlobalMetadata::GetParameterDefaultValue(const MethodInfo* method, int32_t parameterPosition, const Il2CppType** type, bool* isExplicitySetNullDefaultValue)
 {
     *isExplicitySetNullDefaultValue = false;
@@ -1220,7 +1315,14 @@ const uint8_t* il2cpp::vm::GlobalMetadata::GetParameterDefaultValue(const Method
 
     if (ptr != NULL)
     {
-        const Il2CppParameterDefaultValue entry = GetParameterDefaultValueByEntry(ptr);
+        if (hybridclr::interop::HybridClrApi::IsInterpreterKlass(method->klass))
+        {
+            const Il2CppParameterDefaultValue& entry = *(const Il2CppParameterDefaultValue*)ptr;
+            *type = GetIl2CppTypeFromIndex(entry.typeIndex);
+            *isExplicitySetNullDefaultValue = entry.dataIndex == kDefaultValueIndexNull;
+            return GetFieldOrParameterDefalutValue(entry.dataIndex);
+        }
+        const Il2CppParameterDefaultValue entry = DeserializeParameterDefaultValue(reinterpret_cast<const char*>(ptr), s_SerializedIndexSizes);
         *type = GetIl2CppTypeFromIndex(entry.typeIndex);
         *isExplicitySetNullDefaultValue = entry.dataIndex == kDefaultValueIndexNull;
         return GetFieldOrParameterDefalutValue(entry.dataIndex);
@@ -1229,16 +1331,16 @@ const uint8_t* il2cpp::vm::GlobalMetadata::GetParameterDefaultValue(const Method
     return NULL;
 }
 
-TypeDefinitionIndex il2cpp::vm::GlobalMetadata::GetIndexForTypeDefinition(const Il2CppClass* klass)
+static TypeDefinitionIndex GetIndexForTypeDefinition(const Il2CppClass* klass)
 {
     return GetIndexForTypeDefinitionInternal(klass->typeMetadataHandle);
 }
 
 uint32_t il2cpp::vm::GlobalMetadata::GetFieldOffset(const Il2CppClass* klass, int32_t fieldIndexInType, FieldInfo* field)
 {
-    if (hybridclr::metadata::IsInterpreterType(klass))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
     {
-        return hybridclr::metadata::MetadataModule::GetFieldOffset(klass, fieldIndexInType, field);
+        return hybridclr::interop::HybridClrApi::GetFieldOffset(klass->typeMetadataHandle, fieldIndexInType);
     }
     const auto typeDefIndex = GetIndexForTypeDefinition(klass);
     IL2CPP_ASSERT(typeDefIndex <= s_Il2CppMetadataRegistration->typeDefinitionsSizesCount);
@@ -1254,11 +1356,11 @@ static int CompareFieldMarshaledSize(const void* pkey, const void* pelem)
 
 int il2cpp::vm::GlobalMetadata::GetFieldMarshaledSizeForField(const FieldInfo* field)
 {
-    if (hybridclr::metadata::IsInterpreterType(field->parent))
-    {
-        return -1;
-    }
     Il2CppClass* parent = field->parent;
+    if (hybridclr::interop::HybridClrApi::IsInterpreterKlass(parent))
+    {
+        return hybridclr::interop::HybridClrApi::GetFieldMarshaledSizeForField(field);
+    }
     size_t fieldIndex = (field - parent->fields);
 
     if (il2cpp::vm::Type::IsGenericInstance(&parent->byval_arg))
@@ -1282,11 +1384,11 @@ int il2cpp::vm::GlobalMetadata::GetFieldMarshaledSizeForField(const FieldInfo* f
     return -1;
 }
 
-const Il2CppFieldDefinition il2cpp::vm::GlobalMetadata::GetFieldDefinitionFromIndex(const Il2CppImage* image, FieldIndex index)
+static const Il2CppFieldDefinition GetFieldDefinitionFromIndex(FieldIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetFieldDefinitionFromEncodeIndex(index);
+        return *hybridclr::interop::HybridClrApi::GetFieldDefinitionFromIndex(index);
     }
     const auto numFields = s_GlobalMetadataHeader->fields.count;
     const auto fieldSize = s_GlobalMetadataHeader->fields.size / numFields;
@@ -1295,15 +1397,29 @@ const Il2CppFieldDefinition il2cpp::vm::GlobalMetadata::GetFieldDefinitionFromIn
     return DeserializeFieldDefinition(fields + index * fieldSize, s_SerializedIndexSizes);
 }
 
+Il2CppFieldDefinition Public_GetFieldDefinitionFromIndex(FieldIndex index)
+{
+    return GetFieldDefinitionFromIndex(index);
+}
+
 Il2CppMetadataFieldInfo il2cpp::vm::GlobalMetadata::GetFieldInfo(const Il2CppClass* klass, TypeFieldIndex fieldIndex)
 {
     IL2CPP_ASSERT(klass->typeMetadataHandle != NULL);
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(klass->typeMetadataHandle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
+    {
+        const Il2CppFieldDefinition& fieldDefinition = *hybridclr::interop::HybridClrApi::GetFieldDefinitionFromIndex(klass->typeMetadataHandle, fieldIndex);
+        return {
+            GetIl2CppTypeFromIndex(fieldDefinition.typeIndex),
+            GetStringFromIndex(fieldDefinition.nameIndex),
+            fieldDefinition.token
+        };
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(fieldIndex >= 0 && fieldIndex < typeDefinition.field_count);
     IL2CPP_ASSERT(typeDefinition.fieldStart != kFieldIndexInvalid);
 
-    const Il2CppFieldDefinition fieldDefinition = GetFieldDefinitionFromIndex(klass->image, typeDefinition.fieldStart + fieldIndex);
+    const Il2CppFieldDefinition fieldDefinition = GetFieldDefinitionFromIndex(typeDefinition.fieldStart + fieldIndex);
 
     return {
             GetIl2CppTypeFromIndex(fieldDefinition.typeIndex),
@@ -1317,13 +1433,28 @@ Il2CppMetadataMethodInfo il2cpp::vm::GlobalMetadata::GetMethodInfo(const Il2CppC
     const uint16_t kFlagIsUnmanagedCallersOnly = 0x8000;
 
     IL2CPP_ASSERT(klass->typeMetadataHandle != NULL);
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(klass->typeMetadataHandle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
+    {
+        const Il2CppMethodDefinition& methodDefinition = *hybridclr::interop::HybridClrApi::GetMethodDefinitionFromIndex(klass->typeMetadataHandle, index);
+        return {
+            (Il2CppMetadataMethodDefinitionHandle)&methodDefinition,
+            GetStringFromIndex(methodDefinition.nameIndex),
+            GetIl2CppTypeFromIndex(methodDefinition.returnType),
+            methodDefinition.token,
+            methodDefinition.flags,
+            (uint16_t)(methodDefinition.iflags & ~kFlagIsUnmanagedCallersOnly),
+            methodDefinition.slot,
+            methodDefinition.parameterCount,
+            (bool)(methodDefinition.iflags & kFlagIsUnmanagedCallersOnly),
+        };
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(index >= 0 && index < typeDefinition.method_count);
     IL2CPP_ASSERT(typeDefinition.methodStart != kMethodIndexInvalid);
 
     const Il2CppMetadataMethodDefinitionHandle handle = GetMethodDefinitionFromIndex(typeDefinition.methodStart + index);
-    const Il2CppMethodDefinition methodDefinition = GetMethodDefinitionFromHandle(handle);
+    const Il2CppMethodDefinition methodDefinition = DeserializeMethodDefinition(handle, s_SerializedIndexSizes);
 
     return {
             handle,
@@ -1342,11 +1473,21 @@ Il2CppMetadataParameterInfo il2cpp::vm::GlobalMetadata::GetParameterInfo(const I
 {
     IL2CPP_ASSERT(handle != NULL);
 
-    const Il2CppMethodDefinition methodDefinition = GetMethodDefinitionFromHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
+    {
+        const Il2CppParameterDefinition& parameterDefinition = *hybridclr::interop::HybridClrApi::GetParameterDefinitionFromIndex(handle, paramIndex);
+        return {
+            GetStringFromIndex(parameterDefinition.nameIndex),
+            parameterDefinition.token,
+            GetIl2CppTypeFromIndex(parameterDefinition.typeIndex),
+        };
+    }
+
+    const Il2CppMethodDefinition methodDefinition = DeserializeMethodDefinition(handle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(paramIndex >= 0 && paramIndex < methodDefinition.parameterCount);
 
-    const Il2CppParameterDefinition parameterDefinition = GetParameterDefinitionFromIndex(methodDefinition, methodDefinition.parameterStart + paramIndex);
+    const Il2CppParameterDefinition parameterDefinition = GetParameterDefinitionFromIndex(Type::IsArray(&klass->byval_arg) ? il2cpp_defaults.corlib : klass->image, methodDefinition.parameterStart + paramIndex);
 
     return {
             GetStringFromIndex(parameterDefinition.nameIndex),
@@ -1358,12 +1499,20 @@ Il2CppMetadataParameterInfo il2cpp::vm::GlobalMetadata::GetParameterInfo(const I
 Il2CppMetadataPropertyInfo il2cpp::vm::GlobalMetadata::GetPropertyInfo(const Il2CppClass* klass, TypePropertyIndex index)
 {
     IL2CPP_ASSERT(klass->typeMetadataHandle != NULL);
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(klass->typeMetadataHandle);
+    const Il2CppPropertyDefinition* propertyDefinition;
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
+    {
+        propertyDefinition = hybridclr::interop::HybridClrApi::GetPropertyDefinitionFromIndex(klass->typeMetadataHandle, index);
+    }
+    else
+    {
+        const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
 
-    IL2CPP_ASSERT(index >= 0 && index < typeDefinition.property_count);
-    IL2CPP_ASSERT(typeDefinition.propertyStart != kPropertyIndexInvalid);
+        IL2CPP_ASSERT(index >= 0 && index < typeDefinition.property_count);
+        IL2CPP_ASSERT(typeDefinition.propertyStart != kPropertyIndexInvalid);
 
-    const Il2CppPropertyDefinition* propertyDefinition = GetPropertyDefinitionFromIndex(klass->image, typeDefinition.propertyStart + index);
+        propertyDefinition = GetPropertyDefinitionFromIndex(klass->image, typeDefinition.propertyStart + index);
+    }
 
     return {
             GetStringFromIndex(propertyDefinition->nameIndex),
@@ -1377,7 +1526,19 @@ Il2CppMetadataPropertyInfo il2cpp::vm::GlobalMetadata::GetPropertyInfo(const Il2
 Il2CppMetadataEventInfo il2cpp::vm::GlobalMetadata::GetEventInfo(const Il2CppClass* klass, TypeEventIndex index)
 {
     IL2CPP_ASSERT(klass->typeMetadataHandle != NULL);
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(klass->typeMetadataHandle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(klass->typeMetadataHandle))
+    {
+        const Il2CppEventDefinition& eventDefinition = *hybridclr::interop::HybridClrApi::GetEventDefinitionFromIndex(klass->typeMetadataHandle, index);
+        return {
+            GetStringFromIndex(eventDefinition.nameIndex),
+            GetIl2CppTypeFromIndex(eventDefinition.typeIndex),
+            eventDefinition.add != kMethodIndexInvalid ? klass->methods[eventDefinition.add] : NULL,
+            eventDefinition.remove != kMethodIndexInvalid ? klass->methods[eventDefinition.remove] : NULL,
+            eventDefinition.raise != kMethodIndexInvalid ? klass->methods[eventDefinition.raise] : NULL,
+            eventDefinition.token,
+        };
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(klass->typeMetadataHandle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(index >= 0 && index < typeDefinition.event_count);
 
@@ -1396,8 +1557,13 @@ Il2CppMetadataEventInfo il2cpp::vm::GlobalMetadata::GetEventInfo(const Il2CppCla
 uint32_t il2cpp::vm::GlobalMetadata::GetReturnParameterToken(Il2CppMetadataMethodDefinitionHandle handle)
 {
     IL2CPP_ASSERT(handle != NULL);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
+    {
+        const Il2CppMethodDefinition& methodDefinition = *hybridclr::interop::HybridClrApi::GetMethodDefinitionFromHandle(handle);
+        return methodDefinition.returnParameterToken;
+    }
 
-    const Il2CppMethodDefinition methodDefinition = GetMethodDefinitionFromHandle(handle);
+    const Il2CppMethodDefinition methodDefinition = DeserializeMethodDefinition(handle, s_SerializedIndexSizes);
     return methodDefinition.returnParameterToken;
 }
 
@@ -1406,10 +1572,11 @@ static const Il2CppGenericContainer* GetGenericContainerFromIndexInternal(Generi
     if (index == kGenericContainerIndexInvalid)
         return NULL;
 
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetGenericContainerFromEncodeIndex(index);
+        return (const Il2CppGenericContainer*)hybridclr::interop::HybridClrApi::GetGenericContainerHandleFromIndex(index);
     }
+
     IL2CPP_ASSERT(
         index >= 0
         && index <= s_GlobalMetadataHeader->genericContainers.size / static_cast<int32_t>(sizeof(Il2CppGenericContainer))
@@ -1418,27 +1585,43 @@ static const Il2CppGenericContainer* GetGenericContainerFromIndexInternal(Generi
     return genericContainers + index;
 }
 
-const Il2CppGenericContainer* il2cpp::vm::GlobalMetadata::GetGenericContainerFromIndex(GenericContainerIndex index)
-{
-    return GetGenericContainerFromIndexInternal(index);
-}
-
-static Il2CppMetadataGenericContainerHandle GetGenericContainerHandleFromIndex(GenericContainerIndex index)
+static Il2CppMetadataGenericContainerHandle GetGenericContainerFromIndex(GenericContainerIndex index)
 {
     const Il2CppGenericContainer* container = GetGenericContainerFromIndexInternal(index);
     return reinterpret_cast<Il2CppMetadataGenericContainerHandle>(container);
 }
 
+Il2CppMetadataGenericContainerHandle Public_GetGenericContainerHandleFromIndex(GenericContainerIndex index)
+{
+    return GetGenericContainerFromIndex(index);
+}
+
+const Il2CppGenericContainer& Public_GetGenericContainerFromIndex(GenericContainerIndex index)
+{
+    return *(const Il2CppGenericContainer*)GetGenericContainerFromIndexInternal(index);
+}
+
 Il2CppMetadataGenericContainerHandle il2cpp::vm::GlobalMetadata::GetGenericContainerFromGenericClass(const Il2CppGenericClass* genericClass)
 {
-    const Il2CppTypeDefinition genericType = GetTypeDefinitionFromTypeHandle(GetTypeHandleFromType(genericClass->type));
-    return GetGenericContainerHandleFromIndex(genericType.genericContainerIndex);
+    Il2CppMetadataTypeHandle typeHandle = GetTypeHandleFromType(genericClass->type);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
+    {
+        const Il2CppTypeDefinition& genericType = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(typeHandle);
+        return GetGenericContainerFromIndex(genericType.genericContainerIndex);
+    }
+    const Il2CppTypeDefinition genericType = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
+    return GetGenericContainerFromIndex(genericType.genericContainerIndex);
 }
 
 Il2CppMetadataGenericContainerHandle il2cpp::vm::GlobalMetadata::GetGenericContainerFromMethod(Il2CppMetadataMethodDefinitionHandle handle)
 {
-    const Il2CppMethodDefinition methodDefinition = GetMethodDefinitionFromHandle(handle);
-    return GetGenericContainerHandleFromIndex(methodDefinition.genericContainerIndex);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
+    {
+        const Il2CppMethodDefinition& methodDefinition = *hybridclr::interop::HybridClrApi::GetMethodDefinitionFromHandle(handle);
+        return GetGenericContainerFromIndex(methodDefinition.genericContainerIndex);
+    }
+    const Il2CppMethodDefinition methodDefinition = DeserializeMethodDefinition(handle, s_SerializedIndexSizes);
+    return GetGenericContainerFromIndex(methodDefinition.genericContainerIndex);
 }
 
 Il2CppGenericMethod il2cpp::vm::GlobalMetadata::BuildGenericMethodFromTokenMethodTuple(const Il2CppTokenIndexMethodTuple* tuple)
@@ -1450,6 +1633,11 @@ static Il2CppMetadataGenericParameterHandle GetGenericParameterFromIndexInternal
 {
     if (index == kGenericParameterIndexInvalid)
         return NULL;
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
+    {
+        return hybridclr::interop::HybridClrApi::GetGenericParameterHandleFromIndex(index);
+    }
 
     const auto numGenericParameters = s_GlobalMetadataHeader->genericParameters.count;
 
@@ -1478,18 +1666,24 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetContainerDeclaringType(Il2CppMetadat
     return GetTypeInfoFromTypeDefinitionIndex(genericContainer->ownerIndex);
 }
 
-const Il2CppGenericParameter il2cpp::vm::GlobalMetadata::GetGenericParameterFromHandle(Il2CppMetadataGenericParameterHandle handle)
+static Il2CppGenericParameter GetGenericParameterFromHandleInternal(Il2CppMetadataGenericParameterHandle handle)
 {
-    if (!il2cpp::vm::GlobalMetadata::IsAOTMetadata(handle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterGenericParameterHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetGenericParameterFromHandle(handle);
+        return *hybridclr::interop::HybridClrApi::GetGenericParameterFromHandle(handle);
     }
     return DeserializeGenericParameter(handle, s_SerializedIndexSizes);
 }
 
+Il2CppGenericParameter Public_GetGenericParameterFromHandle(Il2CppMetadataGenericParameterHandle handle)
+{
+    return GetGenericParameterFromHandleInternal(handle);
+}
+
 Il2CppClass* il2cpp::vm::GlobalMetadata::GetParameterDeclaringType(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    // TODO: optimize this? deserialize or get from handle?
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
 
     const Il2CppGenericContainer* genericContainer =  GetGenericContainerFromIndexInternal(genericParameter.ownerIndex);
 
@@ -1501,7 +1695,8 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetParameterDeclaringType(Il2CppMetadat
 
 const MethodInfo* il2cpp::vm::GlobalMetadata::GetParameterDeclaringMethod(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    // TODO: optimize this? deserialize or get from handle?
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
 
     const Il2CppGenericContainer* genericContainer =  GetGenericContainerFromIndexInternal(genericParameter.ownerIndex);
 
@@ -1516,21 +1711,17 @@ Il2CppMetadataGenericParameterHandle il2cpp::vm::GlobalMetadata::GetGenericParam
     const Il2CppGenericContainer* genericContainer = reinterpret_cast<const Il2CppGenericContainer*>(handle);
 
     IL2CPP_ASSERT(index >= 0 && index < genericContainer->type_argc);
-    if (hybridclr::metadata::IsInterpreterIndex(genericContainer->ownerIndex))
-    {
-        return (Il2CppMetadataGenericParameterHandle)hybridclr::metadata::MetadataModule::GetGenericParameterByRawIndex(genericContainer, index);
-    }
 
     return GetGenericParameterFromIndexInternal(genericContainer->genericParameterStart + index);
 }
 
 const Il2CppType* il2cpp::vm::GlobalMetadata::GetGenericParameterConstraintFromIndex(Il2CppMetadataGenericParameterHandle handle, const GenericParameterConstraintIndex index)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
-    if (hybridclr::metadata::IsInterpreterIndex(genericParameter.ownerIndex))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterGenericParameterHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetGenericParameterConstraintFromIndex(genericParameter.ownerIndex, index);
+        return hybridclr::interop::HybridClrApi::GetGenericParameterConstraintFromIndex(handle, index);
     }
+    const Il2CppGenericParameter genericParameter = DeserializeGenericParameter(handle, s_SerializedIndexSizes);
 
     IL2CPP_ASSERT(index >= 0 && index < genericParameter.constraintsCount);
 
@@ -1548,6 +1739,7 @@ const Il2CppType* il2cpp::vm::GlobalMetadata::GetGenericParameterConstraintFromI
 
 static GenericParameterIndex GetIndexForGenericParameter(Il2CppMetadataGenericParameterHandle handle)
 {
+    IL2CPP_ASSERT(!hybridclr::interop::HybridClrApi::IsInterpreterGenericParameterHandle(handle));
     const auto numGenericParameters = s_GlobalMetadataHeader->genericParameters.count;
     const auto serializedSize = s_GlobalMetadataHeader->genericParameters.size / numGenericParameters;
     const auto* genericParameter = reinterpret_cast<const char*>(handle);
@@ -1601,17 +1793,63 @@ std::pair<const Il2CppType*, const MethodInfo*> il2cpp::vm::GlobalMetadata::GetC
     return std::make_pair(type, method);
 }
 
+enum PackingSize
+{
+    Zero,
+    One,
+    Two,
+    Four,
+    Eight,
+    Sixteen,
+    ThirtyTwo,
+    SixtyFour,
+    OneHundredTwentyEight
+};
+
+static uint8_t ConvertPackingSizeEnumToValue(PackingSize packingSize)
+{
+    switch (packingSize)
+    {
+        case Zero:
+            return 0;
+        case One:
+            return 1;
+        case Two:
+            return 2;
+        case Four:
+            return 4;
+        case Eight:
+            return 8;
+        case Sixteen:
+            return 16;
+        case ThirtyTwo:
+            return 32;
+        case SixtyFour:
+            return 64;
+        case OneHundredTwentyEight:
+            return 128;
+        default:
+            Assert(0 && "Invalid packing size!");
+            return 0;
+    }
+}
+
 int32_t il2cpp::vm::GlobalMetadata::StructLayoutPack(Il2CppMetadataTypeHandle handle)
 {
-    const Il2CppTypeDefinition typeDefinition = GetTypeDefinitionFromTypeHandle(handle);
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(handle))
+    {
+        const Il2CppTypeDefinition& typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(handle);
+        return ConvertPackingSizeEnumToValue(static_cast<PackingSize>((typeDefinition.bitfield >> (kSpecifiedPackingSize - 1)) & 0xF));
+    }
+    const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(handle, s_SerializedIndexSizes);
     return ConvertPackingSizeEnumToValue(static_cast<PackingSize>((typeDefinition.bitfield >> (kSpecifiedPackingSize - 1)) & 0xF));
 }
 
-const Il2CppImage* il2cpp::vm::GlobalMetadata::GetImageForTypeDefinitionIndex(TypeDefinitionIndex index)
+static const Il2CppImage* GetImageForTypeDefinitionIndex(TypeDefinitionIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetImage(hybridclr::metadata::DecodeImageIndex(index))->GetIl2CppImage();
+        return hybridclr::interop::HybridClrApi::GetImageForTypeDefinitionIndex(index);
     }
     for (int32_t imageIndex = 0; imageIndex < s_MetadataImagesCount; imageIndex++)
     {
@@ -1628,22 +1866,11 @@ const Il2CppImage* il2cpp::vm::GlobalMetadata::GetImageForTypeDefinitionIndex(Ty
     return NULL;
 }
 
-const Il2CppImage* il2cpp::vm::GlobalMetadata::GetImageForTypeHandle(Il2CppMetadataTypeHandle typeHandle)
-{
-    auto typeIndex = GetIndexForTypeDefinitionInternal(typeHandle);
-    return GetImageForTypeDefinitionIndex(typeIndex);
-}
-
-const Il2CppImage* il2cpp::vm::GlobalMetadata::GetImageForTypeDefinition(const Il2CppTypeDefinition& typeDef)
-{
-    return GetImageForTypeHandle(typeDef.typeHandle);
-}
-
 Il2CppMetadataTypeHandle GetTypeHandle(TypeDefinitionIndex index)
 {
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetAssemblyTypeHandleFromEncodeIndex(index);
+        return hybridclr::interop::HybridClrApi::GetTypeHandleFromIndex(index);
     }
     const auto numTypeDefinitions = s_GlobalMetadataHeader->typeDefinitions.count;
     IL2CPP_ASSERT(index >= 0 && index < numTypeDefinitions);
@@ -1652,17 +1879,20 @@ Il2CppMetadataTypeHandle GetTypeHandle(TypeDefinitionIndex index)
     return reinterpret_cast<const Il2CppMetadataTypeHandle>(typeDefinitions + index * typeDefinitionSize);
 }
 
-Il2CppClass* il2cpp::vm::GlobalMetadata::FromTypeDefinition(TypeDefinitionIndex index)
+static Il2CppClass* FromTypeDefinition(TypeDefinitionIndex index)
 {
     const auto typeHandle = GetTypeHandle(index);
-    const auto typeDefinition = GetTypeDefinitionFromTypeHandle(typeHandle);
+    // const auto typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
+    Il2CppTypeDefinition typeDefinition;
     const Il2CppTypeDefinitionSizes* typeDefinitionSizes;
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterTypeHandle(typeHandle))
     {
-        typeDefinitionSizes = hybridclr::metadata::MetadataModule::GetTypeDefinitionSizesFromEncodeIndex(index);
+        typeDefinition = *hybridclr::interop::HybridClrApi::GetTypeDefinitionFromTypeHandle(typeHandle);
+        typeDefinitionSizes = hybridclr::interop::HybridClrApi::GetTypeDefinitionSizesFromHandle(typeHandle);
     }
     else
     {
+        typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
         typeDefinitionSizes = s_Il2CppMetadataRegistration->typeDefinitionsSizes[index];
     }
     Il2CppClass* typeInfo = (Il2CppClass*)IL2CPP_CALLOC(1, sizeof(Il2CppClass) + (sizeof(VirtualInvokeData) * typeDefinition.vtable_count));
@@ -1675,7 +1905,7 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::FromTypeDefinition(TypeDefinitionIndex 
     typeInfo->this_arg.byref = true;
     typeInfo->this_arg.valuetype = 0;
     typeInfo->typeMetadataHandle = typeHandle;
-    typeInfo->genericContainerHandle = GetGenericContainerHandleFromIndex(typeDefinition.genericContainerIndex);
+    typeInfo->genericContainerHandle = GetGenericContainerFromIndex(typeDefinition.genericContainerIndex);
     typeInfo->instance_size = typeDefinitionSizes->instance_size;
     typeInfo->actualSize = typeDefinitionSizes->instance_size;     // actualySize is instance_size for compiler generated values
     typeInfo->native_size = typeDefinitionSizes->native_size;
@@ -1719,13 +1949,19 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::FromTypeDefinition(TypeDefinitionIndex 
     return typeInfo;
 }
 
+Il2CppClass* Public_CreateTypeInfoFromTypeDefinitionIndex(TypeDefinitionIndex index)
+{
+    return FromTypeDefinition(index);
+}
+
 const Il2CppType* il2cpp::vm::GlobalMetadata::GetIl2CppTypeFromIndex(TypeIndex index)
 {
     if (index == kTypeIndexInvalid)
         return NULL;
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        return hybridclr::metadata::MetadataModule::GetIl2CppTypeFromEncodeIndex(index);
+        return hybridclr::interop::HybridClrApi::GetIl2CppTypeFromIndex(index);
     }
 
     IL2CPP_ASSERT(index < s_Il2CppMetadataRegistration->typesCount && "Invalid type index ");
@@ -1756,19 +1992,19 @@ bool il2cpp::vm::GlobalMetadata::GetGenericContainerIsMethod(Il2CppMetadataGener
 
 int16_t il2cpp::vm::GlobalMetadata::GetGenericConstraintCount(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
     return genericParameter.constraintsCount;
 }
 
 const char* il2cpp::vm::GlobalMetadata::GetGenericParameterName(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
     return GetStringFromIndex(genericParameter.nameIndex);
 }
 
 Il2CppGenericParameterInfo il2cpp::vm::GlobalMetadata::GetGenericParameterInfo(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
 
     return {
             reinterpret_cast<Il2CppMetadataGenericContainerHandle>(GetGenericContainerFromIndexInternal(genericParameter.ownerIndex)),
@@ -1780,7 +2016,7 @@ Il2CppGenericParameterInfo il2cpp::vm::GlobalMetadata::GetGenericParameterInfo(I
 
 uint16_t il2cpp::vm::GlobalMetadata::GetGenericParameterFlags(Il2CppMetadataGenericParameterHandle handle)
 {
-    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandle(handle);
+    const Il2CppGenericParameter genericParameter = GetGenericParameterFromHandleInternal(handle);
     return genericParameter.flags;
 }
 
@@ -1804,11 +2040,9 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromTypeIndex(TypeIndex inde
     if (index == kTypeIndexInvalid)
         return NULL;
 
-    if (hybridclr::metadata::IsInterpreterIndex(index))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterIndex(index))
     {
-        Il2CppClass* klass = il2cpp::vm::Class::FromIl2CppType(hybridclr::metadata::MetadataModule::GetIl2CppTypeFromEncodeIndex(index));
-        ClassInlines::InitFromCodegen(klass);
-        return klass;
+        return hybridclr::interop::HybridClrApi::GetTypeInfoFromTypeIndex(index, throwOnError);
     }
 
     IL2CPP_ASSERT(index < s_Il2CppMetadataRegistration->typesCount && "Invalid type index ");
@@ -1826,9 +2060,9 @@ Il2CppClass* il2cpp::vm::GlobalMetadata::GetTypeInfoFromTypeIndex(TypeIndex inde
 
 const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromMethodHandle(Il2CppMetadataMethodDefinitionHandle handle)
 {
-    if (hybridclr::metadata::IsInterpreterMethod(handle))
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
     {
-        return hybridclr::metadata::MetadataModule::GetMethodInfoFromMethodDefinition(handle);
+        return hybridclr::interop::HybridClrApi::GetMethodInfoFromMethodHandle(handle);
     }
     const auto* methods = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->methods.offset;
     const auto* method = reinterpret_cast<const char*>(handle);
@@ -1840,6 +2074,20 @@ const MethodInfo* il2cpp::vm::GlobalMetadata::GetMethodInfoFromMethodHandle(Il2C
     IL2CPP_ASSERT(index >= 0 && index < numMethods);
 
     return GetMethodInfoFromMethodDefinitionIndex(index);
+}
+
+MethodIndex Public_GetMethodIndexFromMethodHandle(Il2CppMetadataMethodDefinitionHandle handle)
+{
+    if (hybridclr::interop::HybridClrApi::IsInterpreterMethodHandle(handle))
+    {
+        return hybridclr::interop::HybridClrApi::GetMethodIndexFromMethodHandle(handle);
+    }
+    const auto* methods = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->methods.offset;
+    const auto* method = reinterpret_cast<const char*>(handle);
+    const auto numMethods = s_GlobalMetadataHeader->methods.count;
+    const auto serializedSize = s_GlobalMetadataHeader->methods.size / numMethods;
+
+    return static_cast<MethodIndex>((method - methods) / serializedSize);
 }
 
 #if IL2CPP_ENABLE_NATIVE_STACKTRACES
@@ -1889,145 +2137,3 @@ void il2cpp::vm::GlobalMetadata::GetAllManagedMethods(std::vector<MethodDefiniti
 }
 
 #endif
-
-const Il2CppMetadataMethodDefinitionHandle il2cpp::vm::GlobalMetadata::GetMethodHandleFromIndex(MethodIndex index)
-{
-    return GetMethodDefinitionFromIndex(index);
-}
-
-const Il2CppMethodDefinition il2cpp::vm::GlobalMetadata::GetMethodDefinitionDataFromIndex(MethodIndex index)
-{
-    Il2CppMetadataMethodDefinitionHandle methodHandle = GetMethodHandleFromIndex(index);
-    if (hybridclr::metadata::IsInterpreterIndex(index))
-    {
-        return hybridclr::metadata::MetadataModule::GetMethodDefinitionFromHandle(methodHandle);
-    }
-    return DeserializeMethodDefinition(methodHandle, s_SerializedIndexSizes);
-}
-
-const Il2CppMethodDefinition il2cpp::vm::GlobalMetadata::GetMethodDefinitionFromHandle(const Il2CppMetadataMethodDefinitionHandle methodHandle)
-{
-    if (hybridclr::metadata::IsInterpreterMethod(methodHandle))
-    {
-        return hybridclr::metadata::MetadataModule::GetMethodDefinitionFromHandle(methodHandle);
-    }
-    return DeserializeMethodDefinition(methodHandle, s_SerializedIndexSizes);
-}
-
-MethodIndex il2cpp::vm::GlobalMetadata::GetMethodIndexFromMethodHandle(const Il2CppMetadataMethodDefinitionHandle methodHandle)
-{
-    if (hybridclr::metadata::IsInterpreterMethod(methodHandle))
-    {
-        return hybridclr::metadata::MetadataModule::GetMethodIndexFromMethodHandle(methodHandle);
-    }
-    else
-    {
-        const auto* methods = static_cast<const char*>(s_GlobalMetadata) + s_GlobalMetadataHeader->methods.offset;
-        const auto* method = reinterpret_cast<const char*>(methodHandle);
-        const auto numMethods = s_GlobalMetadataHeader->methods.count;
-        const auto serializedSize = s_GlobalMetadataHeader->methods.size / numMethods;
-
-        return static_cast<MethodIndex>((method - methods) / serializedSize);
-    }
-}
-
-static const Il2CppMetadataMethodDefinitionHandle GetMethodHandleFromMethodInfo(const MethodInfo* methodInfo)
-{
-    if (!methodInfo)
-    {
-        return nullptr;
-    }
-    if (methodInfo->is_inflated)
-    {
-        methodInfo = methodInfo->genericMethod->methodDefinition;
-    }
-    return methodInfo->methodMetadataHandle;
-}
-
-const Il2CppMetadataMethodDefinitionHandle il2cpp::vm::GlobalMetadata::GetMethodHandleFromVTableSlot(const Il2CppMetadataTypeHandle typeHandle, int32_t vTableSlot)
-{
-    if (hybridclr::metadata::IsInterpreterType(typeHandle))
-    {
-        return hybridclr::metadata::MetadataModule::GetMethodDefinitionFromVTableSlot(typeHandle, vTableSlot);
-    }
-    else
-    {
-        const Il2CppTypeDefinition typeDefinition = DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
-
-        uint32_t index = typeDefinition.vtableStart + vTableSlot;
-        IL2CPP_ASSERT(index >= 0 && index <= s_GlobalMetadataHeader->vtableMethods.size / sizeof(EncodedMethodIndex));
-        const EncodedMethodIndex* vTableMethodReferences = (const EncodedMethodIndex*)((const char*)s_GlobalMetadata + s_GlobalMetadataHeader->vtableMethods.offset);
-        EncodedMethodIndex vTableMethodReference = vTableMethodReferences[index];
-        const MethodInfo* method =  GetMethodInfoFromEncodedIndex(vTableMethodReference);
-        return GetMethodHandleFromMethodInfo(method);
-    }
-}
-
-const Il2CppTypeDefinition il2cpp::vm::GlobalMetadata::GetTypeDefinitionFromTypeHandle(Il2CppMetadataTypeHandle typeHandle)
-{
-    if (hybridclr::metadata::IsInterpreterType(typeHandle))
-    {
-        return hybridclr::metadata::MetadataModule::GetTypeDefinitionFromHandle(typeHandle);
-    }
-    else
-    {
-        return DeserializeTypeDefinition(typeHandle, s_SerializedIndexSizes);
-    }
-}
-
-
-uint8_t il2cpp::vm::GlobalMetadata::ConvertPackingSizeEnumToValue(PackingSize packingSize)
-{
-    switch (packingSize)
-    {
-    case Zero:
-        return 0;
-    case One:
-        return 1;
-    case Two:
-        return 2;
-    case Four:
-        return 4;
-    case Eight:
-        return 8;
-    case Sixteen:
-        return 16;
-    case ThirtyTwo:
-        return 32;
-    case SixtyFour:
-        return 64;
-    case OneHundredTwentyEight:
-        return 128;
-    default:
-        Assert(0 && "Invalid packing size!");
-        return 0;
-    }
-}
-
-il2cpp::vm::PackingSize il2cpp::vm::GlobalMetadata::ConvertPackingSizeToEnum(uint8_t packingSize)
-{
-    switch (packingSize)
-    {
-    case 0:
-        return PackingSize::Zero;
-    case 1:
-        return PackingSize::One;
-    case 2:
-        return PackingSize::Two;
-    case 4:
-        return PackingSize::Four;
-    case 8:
-        return PackingSize::Eight;
-    case 16:
-        return PackingSize::Sixteen;
-    case 32:
-        return PackingSize::ThirtyTwo;
-    case 64:
-        return PackingSize::SixtyFour;
-    case 128:
-        return OneHundredTwentyEight;
-    default:
-        Assert(0 && "Invalid packing size!");
-        return PackingSize::Zero;
-    }
-}

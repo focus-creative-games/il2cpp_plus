@@ -84,9 +84,9 @@ namespace utils
     {
         for (RegionList::const_iterator iter = m_Regions.begin(); iter != m_Regions.end(); ++iter)
         {
-			Region* region = *iter;
-			if (data >= region->start && data < region->start + region->size)
-				return true;
+            Region* region = *iter;
+            if (data >= region->start && data < region->start + region->size)
+                return true;
         }
         return false;
     }

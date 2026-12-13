@@ -1034,6 +1034,8 @@ inline bool il2cpp_rgctx_is_initialized(const RuntimeMethod* method)
 
 inline void il2cpp_rgctx_method_init(const RuntimeMethod* method)
 {
+    // Default interface methods may need their declaring class initialized.
+    il2cpp::vm::ClassInlines::InitFromCodegen(method->klass);
     il2cpp::vm::ClassInlines::InitRgcxFromCodegen(method);
 }
 

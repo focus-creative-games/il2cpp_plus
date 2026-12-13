@@ -2,6 +2,7 @@
 #include <vector>
 #include <map>
 #include <limits>
+#include "il2cpp-metadata.h"
 #include "os/Mutex.h"
 #include "utils/StringUtils.h"
 #include "vm/Array.h"
@@ -19,9 +20,6 @@
 
 #include "Baselib.h"
 #include "Cpp/ReentrantLock.h"
-
-#include "os/Atomic.h"
-#include "hybridclr/metadata/Image.h"
 
 struct NamespaceAndNamePairHash
 {
@@ -220,44 +218,25 @@ namespace vm
         }
     }
 
-    static void InitImageNameToTypeHandleHashTable(const Il2CppImage* image)
+    
+    Il2CppMetadataTypeHandle Public_TypeHandleFromName(const Il2CppImage* image, const char* namespaze, const char* name)
     {
-        os::FastAutoLock lock(&s_ClassFromNameMutex);
         if (!image->nameToClassHashTable)
         {
-            image->nameToClassHashTable = new Il2CppNameToTypeHandleHashTable();
-            for (uint32_t index = 0; index < image->typeCount; index++)
+            os::FastAutoLock lock(&s_ClassFromNameMutex);
+            if (!image->nameToClassHashTable)
             {
-                AddTypeToNametoClassHashTable(image, MetadataCache::GetAssemblyTypeHandle(image, index));
+                image->nameToClassHashTable = new Il2CppNameToTypeHandleHashTable();
+                for (uint32_t index = 0; index < image->typeCount; index++)
+                {
+                    AddTypeToNametoClassHashTable(image, MetadataCache::GetAssemblyTypeHandle(image, index));
+                }
+
+                for (uint32_t index = 0; index < image->exportedTypeCount; index++)
+                {
+                    AddTypeToNametoClassHashTable(image, MetadataCache::GetAssemblyExportedTypeHandle(image, index));
+                }
             }
-
-            for (uint32_t index = 0; index < image->exportedTypeCount; index++)
-            {
-                AddTypeToNametoClassHashTable(image, MetadataCache::GetAssemblyExportedTypeHandle(image, index));
-            }
-        }
-    }
-
-    Il2CppClass* Image::ClassFromName(const Il2CppImage* image, const char* namespaze, const char* name)
-    {
-        if (!image->nameToClassHashTable)
-        {
-            InitImageNameToTypeHandleHashTable(image);
-        }
-
-        Il2CppNameToTypeHandleHashTable::const_iterator iter = image->nameToClassHashTable->find(std::make_pair(namespaze, name));
-        if (iter != image->nameToClassHashTable->end())
-            return MetadataCache::GetTypeInfoFromHandle(iter->second);
-
-        return NULL;
-    }
-
-
-    Il2CppMetadataTypeHandle Image::TypeHandleFromName(const Il2CppImage* image, const char* namespaze, const char* name)
-    {
-        if (!image->nameToClassHashTable)
-        {
-            InitImageNameToTypeHandleHashTable(image);
         }
 
         Il2CppNameToTypeHandleHashTable::const_iterator iter = image->nameToClassHashTable->find(std::make_pair(namespaze, name));
@@ -265,6 +244,12 @@ namespace vm
             return iter->second;
 
         return NULL;
+    }
+
+    Il2CppClass* Image::ClassFromName(const Il2CppImage* image, const char* namespaze, const char *name)
+    {
+        Il2CppMetadataTypeHandle typeHandle = Public_TypeHandleFromName(image, namespaze, name);
+        return typeHandle ? MetadataCache::GetTypeInfoFromHandle(typeHandle) : nullptr;
     }
 
     static bool IsExported(const Il2CppClass* type)

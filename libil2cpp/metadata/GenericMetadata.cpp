@@ -1,3 +1,4 @@
+#include "il2cpp-api-types.h"
 #include "il2cpp-config.h"
 #include "il2cpp-runtime-stats.h"
 #include "os/Mutex.h"
@@ -27,8 +28,7 @@
 #include "Baselib.h"
 #include "Cpp/ReentrantLock.h"
 
-#include "hybridclr/metadata/MetadataUtil.h"
-#include "hybridclr/metadata/MetadataPool.h"
+#include "hybridclr/interop/HybridClrApi.h"
 
 using namespace il2cpp::vm;
 using il2cpp::metadata::GenericMethod;
@@ -65,16 +65,14 @@ namespace metadata
         if (genericArgument->attrs == type->attrs && genericArgument->byref == type->byref)
             return genericArgument;
 
-        //Il2CppType* inflatedType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
-        //memcpy(inflatedType, genericArgument, sizeof(Il2CppType));
-        //inflatedType->byref = type->byref;
-        //inflatedType->attrs = type->attrs;
+        // Il2CppType* inflatedType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
+        // memcpy(inflatedType,  genericArgument, sizeof(Il2CppType));
+        // inflatedType->byref = type->byref;
+        // inflatedType->attrs = type->attrs;
         Il2CppType tempInflatedType = *genericArgument;
-        //Il2CppType* inflatedType = &tempInflatedType; //(Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
         tempInflatedType.byref = type->byref;
         tempInflatedType.attrs = type->attrs;
-
-        const Il2CppType* inflatedType = (Il2CppType*)hybridclr::metadata::MetadataPool::GetPooledIl2CppType(tempInflatedType);
+        const Il2CppType* inflatedType = hybridclr::interop::HybridClrApi::GetPooledIl2CppType(tempInflatedType);
 
         ++il2cpp_runtime_stats.inflated_type_count;
 
@@ -98,28 +96,17 @@ namespace metadata
                 const Il2CppType* inflatedElementType = InflateIfNeeded(type->data.array->etype, context, inflateMethodVars);
                 if (!Il2CppTypeEqualityComparer::AreEqual(inflatedElementType, type->data.array->etype))
                 {
-                    Il2CppArrayType* arrType = type->data.array;
+                    Il2CppType* inflatedType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
+                    memcpy(inflatedType, type, sizeof(Il2CppType));
 
-                    if (arrType->numlobounds == 0 && arrType->numsizes == 0)
-                    {
-                        Il2CppType tempType = *type;
-                        tempType.data.array = (Il2CppArrayType*)hybridclr::metadata::MetadataPool::GetPooledIl2CppArrayType(inflatedElementType, arrType->rank);
-                        return hybridclr::metadata::MetadataPool::GetPooledIl2CppType(tempType);
-                    }
-                    else
-                    {
-                        Il2CppType* inflatedType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
-                        memcpy(inflatedType, type, sizeof(Il2CppType));
+                    Il2CppArrayType* arrayType = (Il2CppArrayType*)MetadataMalloc(sizeof(Il2CppArrayType));
+                    memcpy(arrayType, type->data.array, sizeof(Il2CppArrayType));
+                    arrayType->etype = inflatedElementType;
+                    inflatedType->data.array = arrayType;
 
-                        Il2CppArrayType* arrayType = (Il2CppArrayType*)MetadataMalloc(sizeof(Il2CppArrayType));
-                        memcpy(arrayType, type->data.array, sizeof(Il2CppArrayType));
-                        arrayType->etype = inflatedElementType;
-                        inflatedType->data.array = arrayType;
+                    ++il2cpp_runtime_stats.inflated_type_count;
 
-                        ++il2cpp_runtime_stats.inflated_type_count;
-
-                        return inflatedType;
-                    }
+                    return inflatedType;
                 }
                 return type;
             }
@@ -129,9 +116,12 @@ namespace metadata
                 const Il2CppType* inflatedElementType = InflateIfNeeded(type->data.type, context, inflateMethodVars);
                 if (!Il2CppTypeEqualityComparer::AreEqual(inflatedElementType, type->data.type))
                 {
-                    Il2CppType tempType = *type;
-                    tempType.data.type = inflatedElementType;
-                    const Il2CppType* arrayType = hybridclr::metadata::MetadataPool::GetPooledIl2CppType(tempType);
+                    // Il2CppType* arrayType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
+                    // memcpy(arrayType, type, sizeof(Il2CppType));
+                    // arrayType->data.type = inflatedElementType;
+                    Il2CppType tempArrayType = *type;
+                    tempArrayType.data.type = inflatedElementType;
+                    const Il2CppType* arrayType = hybridclr::interop::HybridClrApi::GetPooledIl2CppType(tempArrayType);
 
                     ++il2cpp_runtime_stats.inflated_type_count;
 
@@ -149,9 +139,12 @@ namespace metadata
                 Il2CppGenericClass* genericClass = GenericMetadata::GetGenericClass(type->data.generic_class->type, inflatedInst);
                 if (genericClass != type->data.generic_class)
                 {
-                    Il2CppType* genericType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
-                    memcpy(genericType, type, sizeof(Il2CppType));
-                    genericType->data.generic_class = genericClass;
+                    // Il2CppType* genericType = (Il2CppType*)MetadataMalloc(sizeof(Il2CppType));
+                    // memcpy(genericType, type, sizeof(Il2CppType));
+                    // genericType->data.generic_class = genericClass;
+                    Il2CppType tempGenericType = *type;
+                    tempGenericType.data.generic_class = genericClass;
+                    const Il2CppType* genericType = hybridclr::interop::HybridClrApi::GetPooledIl2CppType(tempGenericType);
 
                     ++il2cpp_runtime_stats.inflated_type_count;
 
@@ -178,6 +171,7 @@ namespace metadata
     Il2CppGenericClass* GenericMetadata::GetGenericClass(const Il2CppType* genericTypeDefinition, const Il2CppGenericInst* inst)
     {
         // Assert that the element type is a non-inflated generic type defintion
+        // IL2CPP_ASSERT(il2cpp::vm::Class::IsGenericTypeDefinition(vm::Class::FromIl2CppType(genericTypeDefinition)));
         IL2CPP_ASSERT(genericTypeDefinition->type == IL2CPP_TYPE_CLASS || genericTypeDefinition->type == IL2CPP_TYPE_VALUETYPE);
 
         // temporary inst to lookup a permanent one that may already exist
@@ -275,11 +269,10 @@ namespace metadata
     Il2CppRGCTXData* GenericMetadata::InflateRGCTXLocked(const Il2CppImage* image, uint32_t token, const Il2CppGenericContext* context, const FastAutoLock& lock)
     {
         // This method assumes that it has the g_MetadataLock
-        if (hybridclr::metadata::IsInterpreterImage(image))
+        if (hybridclr::interop::HybridClrApi::IsInterpreterImage(image))
         {
             return nullptr;
         }
-
         RGCTXCollection collection = MetadataCache::GetRGCTXs(image, token);
         if (collection.count == 0)
             return NULL;
